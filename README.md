@@ -1,32 +1,34 @@
 # nix-opengl-driver
 
-Tool for managing the standalone Nix OpenGL/Vulkan driver symlink farm
+Tool for managing the standalone Nix OpenGL/Vulkan driver symlink farm at
+`/run/opengl-driver` on non-NixOS Linux hosts.
 
 > ⚠️ **WARNING:** This project is _still under development_.  
 > **Do not use in production!**
 
+## Comparison with alternatives
+
+| Solution | How | Pros | Cons |
+|---|---|---|---|
+| [**nixGL**](https://github.com/nix-community/nixGL) | env-var wrap (`LD_LIBRARY_PATH`, `LIBGL_DRIVERS_PATH`) per invocation | minimal install | not respected by all apps; doesn't propagate across processes; can pull host libc |
+| [**nix-gl-host**](https://github.com/numtide/nix-gl-host) | runtime copy + `patchelf` RUNPATH to a cache dir | works well for NVIDIA | **Mesa explicitly unsupported**; only NVIDIA; complex |
+| [**nix-system-graphics**](https://github.com/soupglasses/nix-system-graphics) | declarative via [`system-manager`](https://github.com/numtide/system-manager) | declarative model | requires installing `system-manager`; needs manual config; no auto NVIDIA-version detection |
+| **nix-opengl-driver** *(this)* | Nix-expression builder + systemd persistence + auto-detect NVIDIA | declarative & transparent; auto-version-detect; no `LD_LIBRARY_PATH` hacks | systemd-only today; under development |
+| [**hostgpu**](../hostgpu/) *(sibling)* | read-only inspection of host GPU userspace | useful for diagnostics, CDI generation | **not a farm builder** — intentionally complementary |
+
 ## Overview
 
-Nixpkgs packages that use OpenGL assume that an OpenGL symlink farm is available at `/run/opengl-driver`. This is baked into the runpath of some core OpenGL packages (for example `libGLX.so.0`'s runpath entry contains `/run/opengl-driver`). The contents of the symlink farm can be derived by going through the NixOS `hardware.graphics` module.
+Nixpkgs GPU packages have `/run/opengl-driver/lib` baked into their RUNPATH at build time. On NixOS this path is a symlink farm produced by the `hardware.graphics` module; on a non-NixOS host with Nix installed, the path is missing and the apps fail to find their drivers.
 
-Solutions like [nixGL](https://github.com/nix-community/nixGL) try to delegate to the system OpenGL userspace stack through environment 
-variable overriding. This is not properly respected by all applications, especially pre-wrapped ones, is intrusive, and doesn't always properly propagate across spawned processes. It can also lead to ABI incompatibilities due to symbol mismatches between the system OpenGL installation and the Nixpkgs provided one.
+`nix-opengl-driver` builds and maintains a Nix-built farm at that path, populated with:
 
-Another approach is to try to match the NixOS system. This means creating a valid symlink farm and exposing it at `/run/opengl-driver` so that Nixpkgs applications can properly access it without modifications. In that case, the symlink farm needs to be compatible with the system's installed kernel modules. For Mesa this is usually straightforward; for Nvidia one has to try to match the kernel driver's version (possible through quering  `/proc/drivers/nvidia/version )`. This creates a separate userspace OpenGL stack, but ensures we get the same compatibility as in NixOS.
+- 64-bit Mesa OpenGL/EGL drivers
+- Vulkan loader and ICD JSONs
+- OpenCL ICDs (Clover, PoCL)
+- VA-API / VDPAU support
+- Optional NVIDIA drivers (via `mkDriver` or host bind-mount)
 
-This approach is currently used by [nix-system-graphics](https://github.com/soupglasses/nix-system-graphics), with the key limitations that 
-it requires having first installed [system-manager](https://github.com/numtide/system-manager) and also needs manual configuration to populate the symlink farm and specify the Nvidia drivers if required.
-
-`nix-opengl-driver` builds and maintains a symlink farm at `/run/opengl-driver` with:
-
-- 64‑bit Mesa OpenGL/EGL drivers  
-- Vulkan loader and ICD JSONs  
-- OpenCL ICDs (Clover, PoCL)  
-- VA-API/VDPAU support  
-- Optional NVIDIA drivers via `mkDriver`
-
-It integrates with systemd to auto-detect at boot the exact version of the NVIDIA drivers used.
-The goal is to also integrate with other init-systems and transparently manage the `/run/opengl-driver` symlink farm for standalone Nix installations.
+It integrates with systemd to auto-detect at boot the exact NVIDIA driver version in use. Support for other init systems is future work. See [`DESIGN.md`](./DESIGN.md) for the architectural rationale, the libc-ABI invariant that drives the design, and detailed comparisons to the rejected alternatives.
 
 ## Usage
 
@@ -60,3 +62,11 @@ Options:
   -h, --help                    Print help
   -V, --version                 Print version
 ```
+
+## See also
+
+- [`DESIGN.md`](./DESIGN.md) — architectural rationale, the libc-ABI invariant, tier classification of GPU userspace, authoritative upstream sources, NixOS `hardware.graphics` mapping, and why we chose this approach over the alternatives.
+- [`CONTRIBUTING.md`](./CONTRIBUTING.md) — toolchain, recipe contribution workflow, citation vocabulary for upstream sources, code-quality rules, commit/PR hygiene, and the hard-no list.
+- [`CLAUDE.md`](./CLAUDE.md) — short AI entry point: project identity, read-first pointers to `DESIGN.md` and `CONTRIBUTING.md`, and a critical-rules summary covering the libc-ABI failure modes.
+- [`../hostgpu`](../hostgpu/) — sibling project. Read-only inventory of host GPU userspace. Useful for diagnostics or future CDI generation; **not** a farm builder.
+
