@@ -173,6 +173,18 @@ mirrors this set conditionally based on detected hardware.
 [`gitlab.freedesktop.org/mesa/mesa`](https://gitlab.freedesktop.org/mesa/mesa)
 — authoritative for Mesa-specific paths and DRI conventions.
 
+### Local: ecosystem map
+
+[`docs/stack/INDEX.md`](./docs/stack/INDEX.md) and its sub-pages are
+the in-repo flat reference for every component this tool may put in
+the farm. The upstream sources above point outward (the canonical
+"what is `libnvidia-glcore.so`" question); the ecosystem map points
+inward (the "what stubs do I need to add when extending the recipe"
+question). Per-component machine-readable YAML stubs live under
+[`docs/stack/components/`](./docs/stack/components/) — schema
+documented in
+[`docs/stack/components/_schema.md`](./docs/stack/components/_schema.md).
+
 ## The libc-ABI invariant
 
 The single most important rule in the codebase:

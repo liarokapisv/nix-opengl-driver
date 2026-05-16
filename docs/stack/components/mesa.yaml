@@ -1,0 +1,61 @@
+name: mesa
+display_name: Mesa
+tier: 3
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: mesa
+  nixpkgs_attr_32: pkgsi686Linux.mesa
+  kernel_locked: false
+purpose: |
+  The open-source userspace for every non-NVIDIA-proprietary GPU.
+  One nixpkgs derivation that ships GL (Iris/Crocus/radeonsi/Nouveau/
+  swrast/zink DRI drivers), Vulkan (ANV/RADV/NVK/Lavapipe ICDs),
+  VAAPI (radeonsi/nouveau), VDPAU (radeonsi/nouveau), GBM, GLX/EGL
+  providers for glvnd, drirc.d configs, and Mesa Vulkan layers.
+  Single largest contributor of files to /run/opengl-driver.
+sonames:
+  - libGLX_mesa.so.0
+  - libEGL_mesa.so.0
+  - libgbm.so.1
+  - libvulkan_intel.so
+  - libvulkan_radeon.so
+  - libvulkan_nouveau.so
+  - libvulkan_lvp.so
+  - libgallium-*.so
+manifests:
+  egl_vendor_dirs:
+    - share/glvnd/egl_vendor.d/
+  vulkan_icd_dirs:
+    - share/vulkan/icd.d/
+  vulkan_layer_dirs:
+    - share/vulkan/implicit_layer.d/
+    - share/vulkan/explicit_layer.d/
+discovery:
+  search_paths:
+    - lib/dri/
+    - lib/vdpau/
+runtime_deps:
+  internal:
+    - name: libglvnd
+      required: true
+    - name: vulkan-loader
+      required: true
+    - name: libdrm
+      required: true
+    - name: libva
+      required: false
+    - name: libvdpau
+      required: false
+  external:
+    - libc
+    - libstdc++
+    - libgcc_s
+nixos_option: hardware.graphics.package
+authoritative_sources:
+  - https://gitlab.freedesktop.org/mesa/mesa
+  - nixpkgs:pkgs/development/libraries/mesa/default.nix
+notes: |
+  Recipe always includes Mesa, even on NVIDIA-only hosts: some
+  non-NVIDIA apps fall back to libGLX_mesa.so for software rendering
+  when no hardware vendor is selected. Always reference pkgs.mesa,
+  never the deprecated pkgs.mesa.drivers.

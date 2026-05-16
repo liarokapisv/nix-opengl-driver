@@ -1,0 +1,40 @@
+name: libva
+display_name: libva (VAAPI loader)
+tier: 2
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: libva
+  nixpkgs_attr_32: pkgsi686Linux.libva
+  kernel_locked: false
+purpose: |
+  Video Acceleration API loader. Owns libva.so.2 and the
+  windowing-system entry-point variants (libva-drm.so.2, libva-x11.so.2,
+  libva-wayland.so.2). At runtime, constructs a driver filename from
+  LIBVA_DRIVER_NAME and dlopens ${LIBVA_DRIVERS_PATH}/${name}_drv_video.so.
+sonames:
+  - libva.so.2
+  - libva-drm.so.2
+  - libva-x11.so.2
+  - libva-wayland.so.2
+manifests: {}
+discovery:
+  search_paths:
+    - /run/opengl-driver/lib/dri/
+  env_overrides:
+    - LIBVA_DRIVERS_PATH
+    - LIBVA_DRIVER_NAME
+    - LIBVA_TRACE
+runtime_deps:
+  internal:
+    - name: libdrm
+      required: true
+  external:
+    - libc
+nixos_option: implicit-via-mesa
+authoritative_sources:
+  - https://github.com/intel/libva
+  - nixpkgs:pkgs/development/libraries/libva/default.nix
+notes: |
+  Pulled by pkgs.mesa transitively (Mesa's radeonsi VAAPI links it).
+  Pulled explicitly when the recipe adds Intel VAAPI drivers
+  (intel-media-driver / intel-vaapi-driver) which depend on it.

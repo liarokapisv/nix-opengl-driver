@@ -1,0 +1,33 @@
+name: level-zero
+display_name: Khronos Level Zero loader
+tier: 2
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: level-zero
+  kernel_locked: false
+purpose: |
+  Khronos Level Zero loader (libze_loader.so.1). Lower-level than
+  OpenCL; basis for Intel oneAPI (SYCL, DPC++). Discovers vendor ICDs
+  via share/level-zero/drivers.d/*.json. Sits parallel to OpenCL —
+  many Intel compute workloads use both Level Zero and the NEO OpenCL
+  ICD (both come from intel-compute-runtime).
+sonames:
+  - libze_loader.so.1
+manifests: {}
+discovery:
+  search_paths:
+    - /run/opengl-driver/share/level-zero/drivers.d/
+  env_overrides:
+    - ZE_ENABLE_LOADER_DEBUG_TRACE
+runtime_deps:
+  internal: []
+  external:
+    - libc
+    - libstdc++
+nixos_option: hardware.graphics.extraPackages
+authoritative_sources:
+  - https://github.com/oneapi-src/level-zero
+  - nixpkgs:pkgs/by-name/le/level-zero/package.nix
+notes: |
+  No 32-bit variant — no 32-bit Level Zero use case. Include in the
+  recipe whenever intel-compute-runtime is included.

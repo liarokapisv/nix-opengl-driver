@@ -1,0 +1,86 @@
+name: nvidia-x11
+display_name: NVIDIA proprietary userspace
+tier: 1
+sourcing:
+  strategy: nixpkgs-or-host-bindmount
+  nixpkgs_attr: linuxPackages.nvidiaPackages.mkDriver
+  nixpkgs_attr_32: linuxPackages.nvidiaPackages.mkDriver  # via .lib32 output
+  kernel_locked: true
+purpose: |
+  The full NVIDIA proprietary driver userspace. Must match the running
+  nvidia.ko kernel module exactly — version read from
+  /proc/driver/nvidia/version. Two sourcing strategies are valid:
+  NixpkgsMkDriver (current default — version + sha256 pinned from
+  nixpkgs's hash database) and HostBindMount (future — symlink host
+  /usr/lib/x86_64-linux-gnu/libnvidia-* into the farm, mirroring
+  nvidia-container-toolkit).
+sonames:
+  # dispatch providers
+  - libGLX_nvidia.so.0
+  - libEGL_nvidia.so.0
+  - libGLESv1_CM_nvidia.so.1
+  - libGLESv2_nvidia.so.2
+  # core
+  - libnvidia-glcore.so
+  - libnvidia-eglcore.so
+  - libnvidia-glsi.so
+  - libnvidia-tls.so
+  - libnvidia-cfg.so.1
+  # vulkan/RT
+  - libnvidia-glvkspirv.so
+  - libnvidia-rtcore.so
+  - libnvidia-cbl.so
+  - libnvidia-vulkan-producer.so
+  # compute
+  - libcuda.so.1
+  - libnvidia-ml.so.1
+  - libnvidia-ptxjitcompiler.so.1
+  - libnvidia-nvvm.so.4
+  - libnvidia-allocator.so.1
+  - libnvidia-opencl.so.1
+  # video
+  - libnvcuvid.so.1
+  - libnvidia-encode.so.1
+  - libnvidia-fbc.so.1
+  - libnvidia-opticalflow.so.1
+  # optix
+  - libnvoptix.so.1
+  # vdpau (in lib/vdpau/)
+  - libvdpau_nvidia.so.1
+manifests:
+  egl_vendor_dirs:
+    - share/glvnd/egl_vendor.d/  # 10_nvidia.json
+  vulkan_icd_dirs:
+    - share/vulkan/icd.d/        # nvidia_icd.json
+  vulkan_layer_dirs:
+    - share/vulkan/implicit_layer.d/  # nvidia_layers.json
+  opencl_vendors:
+    - /etc/OpenCL/vendors/       # nvidia.icd
+discovery:
+  search_paths: []  # NVIDIA is the *target* of discovery, not a discoverer
+runtime_deps:
+  internal:
+    - name: libdrm
+      required: true  # allowed alongside NVIDIA in HostBindMount
+  external:
+    # Allowed transitive deps for HostBindMount (NVCT canon):
+    #   libdrm.so.2, libcap.so.2, libuuid.so.1, libelf.so.1
+    # NEVER bind-mount these — libc-ABI invariant ([../03-nvidia.md]):
+    - libc        # FORBIDDEN host-bindmount
+    - libpthread  # FORBIDDEN host-bindmount
+    - libdl       # FORBIDDEN host-bindmount
+    - libm        # FORBIDDEN host-bindmount
+    - librt       # FORBIDDEN host-bindmount
+    - libresolv   # FORBIDDEN host-bindmount
+    - libnsl      # FORBIDDEN host-bindmount
+nixos_option: hardware.nvidia.package
+authoritative_sources:
+  - https://github.com/NVIDIA/nvidia-container-toolkit
+  - https://github.com/numtide/nix-gl-host
+  - nixpkgs:pkgs/os-specific/linux/nvidia-x11/default.nix
+notes: |
+  The only Tier-1 component. nvidia-open uses the IDENTICAL userspace
+  — only the kernel module changes — so the recipe's NvidiaSource
+  selection does not distinguish open-vs-proprietary on the userspace
+  side. lib32 output covers the 32-bit case; same version, separate
+  download.

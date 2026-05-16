@@ -1,0 +1,39 @@
+name: amdvlk
+display_name: AMDVLK (AMD official Vulkan ICD)
+tier: 3
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: amdvlk
+  nixpkgs_attr_32: pkgsi686Linux.amdvlk
+  kernel_locked: false
+purpose: |
+  AMD's official open-source Vulkan ICD. Coexists with Mesa RADV;
+  with both installed, the loader sees two AMD Vulkan ICDs and the
+  user picks at runtime via AMD_VULKAN_ICD=AMDVLK|RADV (default
+  RADV). Distinct from the now-removed proprietary AMDGPU-PRO
+  Vulkan driver — AMDVLK has been open-source since 2018.
+sonames:
+  - libamd_icd64.so
+manifests:
+  vulkan_icd_dirs:
+    - share/vulkan/icd.d/
+discovery:
+  env_overrides:
+    - AMD_VULKAN_ICD
+runtime_deps:
+  internal:
+    - name: vulkan-loader
+      required: true
+    - name: libdrm
+      required: true
+  external:
+    - libc
+    - libstdc++
+nixos_option: hardware.graphics.extraPackages
+authoritative_sources:
+  - https://github.com/GPUOpen-Drivers/AMDVLK
+  - nixpkgs:pkgs/by-name/am/amdvlk/package.nix
+notes: |
+  Recipe-conditional: include only when the user is doing production
+  rendering work on a Radeon Pro or has explicitly opted in.
+  For gaming, desktop apps, and CI, RADV is the right answer.

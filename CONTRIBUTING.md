@@ -49,8 +49,19 @@ expression includes in the farm. Rules:
    when a specific GPU vendor or kernel module is present (e.g.
    `rocmPackages.clr.icd` for AMD GPUs), gate it on detection rather
    than always including it.
+5. **Add (or update) a knowledge-base stub.** If the component is not
+   yet in [`docs/stack/components/`](./docs/stack/components/), add a
+   YAML stub for it as part of the same PR, following the schema at
+   [`docs/stack/components/_schema.md`](./docs/stack/components/_schema.md).
+   Link the new stub from the component table in
+   [`docs/stack/INDEX.md`](./docs/stack/INDEX.md) and from whichever
+   layer page introduces it (`01-dispatch.md`, `02-mesa.md`,
+   `04-video.md`, etc.). If the component already has a stub but the
+   change touches its sourcing, sonames, manifests, or runtime deps,
+   update those fields too — stale stubs are worse than missing ones.
 
-PRs without provenance citations will be returned for revision.
+PRs without provenance citations or without the corresponding YAML
+stub will be returned for revision.
 
 ### Vocabulary for citing provenance
 

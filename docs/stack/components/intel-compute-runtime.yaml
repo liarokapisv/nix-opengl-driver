@@ -1,0 +1,40 @@
+name: intel-compute-runtime
+display_name: Intel Compute Runtime (NEO)
+tier: 3
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: intel-compute-runtime
+  kernel_locked: false
+purpose: |
+  Intel's modern GPU compute stack. Provides the NEO OpenCL ICD
+  (libigdrcl.so) and the Level Zero driver (libze_intel_gpu.so.1)
+  in one build. Production-grade compute for Intel Gen8+ GPUs.
+sonames:
+  - libigdrcl.so
+  - libze_intel_gpu.so.1
+manifests:
+  opencl_vendors:
+    - /etc/OpenCL/vendors/
+  # also installs share/level-zero/drivers.d/ entries
+discovery:
+  search_paths:
+    - /run/opengl-driver/share/level-zero/drivers.d/
+runtime_deps:
+  internal:
+    - name: ocl-icd
+      required: true
+    - name: level-zero
+      required: true
+    - name: libdrm
+      required: true
+  external:
+    - libc
+    - libstdc++
+nixos_option: hardware.graphics.extraPackages
+authoritative_sources:
+  - https://github.com/intel/compute-runtime
+  - nixpkgs:pkgs/by-name/in/intel-compute-runtime/package.nix
+notes: |
+  No 32-bit variant — no 32-bit Intel compute use case exists.
+  Recipe-conditional on detecting an Intel GPU plus the user opting
+  into compute (OpenCL or oneAPI / SYCL workloads).

@@ -1,0 +1,34 @@
+name: libvdpau
+display_name: libvdpau (VDPAU loader)
+tier: 2
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: libvdpau
+  nixpkgs_attr_32: pkgsi686Linux.libvdpau
+  kernel_locked: false
+purpose: |
+  Video Decode and Presentation API for Unix loader. Owns
+  libvdpau.so.1. Same dispatch model as libva but with different
+  defaults: dlopens ${VDPAU_DRIVER_PATH}/libvdpau_${driver}.so.1,
+  default path /run/opengl-driver/lib/vdpau/.
+sonames:
+  - libvdpau.so.1
+manifests: {}
+discovery:
+  search_paths:
+    - /run/opengl-driver/lib/vdpau/
+  env_overrides:
+    - VDPAU_DRIVER_PATH
+    - VDPAU_DRIVER
+runtime_deps:
+  internal: []
+  external:
+    - libc
+nixos_option: implicit-via-mesa
+authoritative_sources:
+  - https://gitlab.freedesktop.org/vdpau/libvdpau
+  - nixpkgs:pkgs/by-name/li/libvdpau/package.nix
+notes: |
+  Most new apps prefer VAAPI; VDPAU is largely legacy. Still
+  required for NVIDIA proprietary (libvdpau_nvidia.so) and for older
+  players (mplayer, older mpv).

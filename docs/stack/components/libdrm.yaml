@@ -1,0 +1,38 @@
+name: libdrm
+display_name: libdrm
+tier: 2
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: libdrm
+  nixpkgs_attr_32: pkgsi686Linux.libdrm
+  kernel_locked: false
+purpose: |
+  DRM (Direct Rendering Manager) userspace. Provides the core
+  libdrm.so.2 plus per-vendor sub-libraries that vendor ICDs link
+  directly. Pulled in transitively by pkgs.mesa but has its own stub
+  because Vulkan ICDs link to it and NVIDIA bind-mount needs the
+  same SONAMEs (one of the very few non-libc deps allowed alongside
+  NVIDIA host libs).
+sonames:
+  - libdrm.so.2
+  - libdrm_amdgpu.so.1
+  - libdrm_intel.so.1
+  - libdrm_radeon.so.1
+  - libdrm_nouveau.so.2
+manifests: {}
+discovery:
+  env_overrides: []
+runtime_deps:
+  internal: []
+  external:
+    - libc
+nixos_option: implicit-via-mesa
+authoritative_sources:
+  - https://gitlab.freedesktop.org/mesa/drm
+  - nixpkgs:pkgs/by-name/li/libdrm/package.nix
+notes: |
+  One of the four allowed non-libc transitive deps for the future
+  HostBindMount NVIDIA-sourcing strategy (alongside libcap, libuuid,
+  libelf). When that strategy ships, the recipe must confirm the
+  bind-mounted libdrm.so.2 SONAME major version matches the Mesa-built
+  one already in the farm; mismatch is a recipe-error.

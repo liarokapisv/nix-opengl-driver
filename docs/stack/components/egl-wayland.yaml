@@ -1,0 +1,35 @@
+name: egl-wayland
+display_name: egl-wayland (NVIDIA EGL Wayland external platform)
+tier: 3
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: egl-wayland
+  nixpkgs_attr_32: pkgsi686Linux.egl-wayland
+  kernel_locked: false
+purpose: |
+  EGL external-platform plugin for Wayland on NVIDIA. Provides
+  libnvidia-egl-wayland.so.1, registered via the EGL external-platform
+  manifest at share/egl/egl_external_platform.d/. Required for
+  NVIDIA-on-Wayland on compositors that use EGLStreams and for the
+  unified GBM/EGL path on modern NVIDIA + Wayland setups.
+sonames:
+  - libnvidia-egl-wayland.so.1
+manifests: {}
+  # also installs share/egl/egl_external_platform.d/10_nvidia_wayland.json
+discovery:
+  search_paths:
+    - /run/opengl-driver/share/egl/egl_external_platform.d/
+runtime_deps:
+  internal:
+    - name: nvidia-x11
+      required: true  # only relevant alongside NVIDIA proprietary
+  external:
+    - libc
+nixos_option: hardware.graphics.extraPackages
+authoritative_sources:
+  - https://github.com/NVIDIA/egl-wayland
+  - nixpkgs:pkgs/by-name/eg/egl-wayland/package.nix
+notes: |
+  Recipe-conditional: include when NVIDIA is the active vendor AND
+  Wayland is in use. Harmless on X11-only systems but unnecessary.
+  Pairs with egl-gbm.

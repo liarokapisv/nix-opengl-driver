@@ -1,0 +1,40 @@
+name: egl-gbm
+display_name: egl-gbm (NVIDIA EGL GBM external platform)
+tier: 3
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: egl-gbm  # only on nixpkgs master at time of writing; not in 24.11 / 25.05
+  kernel_locked: false
+purpose: |
+  EGL external-platform plugin for GBM on NVIDIA. Provides
+  libnvidia-egl-gbm.so.1, registered via share/egl/egl_external_platform.d/.
+  Lets compositors that prefer GBM (wlroots-based — Sway, Hyprland,
+  river; also modern Mutter and KWin) work with NVIDIA without
+  falling back to the older EGLStreams path. Pairs with egl-wayland.
+sonames:
+  - libnvidia-egl-gbm.so.1
+manifests: {}
+  # share/egl/egl_external_platform.d/15_nvidia_gbm.json
+discovery:
+  search_paths:
+    - /run/opengl-driver/share/egl/egl_external_platform.d/
+runtime_deps:
+  internal:
+    - name: nvidia-x11
+      required: true
+    - name: mesa
+      required: true  # libgbm.so.1 comes from Mesa
+  external:
+    - libc
+nixos_option: hardware.graphics.extraPackages
+authoritative_sources:
+  - https://github.com/NVIDIA/egl-gbm
+  - nixpkgs:pkgs/by-name/eg/egl-gbm/package.nix  # master only; backport pending for 24.11
+notes: |
+  Packaging caveat: as of nixos-24.11 / nixos-25.05, egl-gbm is NOT
+  a separate nixpkgs attribute — it only landed on master. The
+  recipe needs either to pin a newer nixpkgs, vendor the derivation,
+  or skip this component. nvidia-x11 alone may suffice on
+  EGLStreams-capable compositors. Include with egl-wayland whenever
+  NVIDIA + Wayland is detected and the underlying nixpkgs supports
+  it.

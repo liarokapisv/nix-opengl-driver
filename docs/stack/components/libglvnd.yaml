@@ -1,0 +1,48 @@
+name: libglvnd
+display_name: libglvnd
+tier: 2
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: libglvnd
+  nixpkgs_attr_32: pkgsi686Linux.libglvnd
+  kernel_locked: false
+purpose: |
+  OpenGL Vendor-Neutral Dispatch. Owns the libGL/libGLX/libEGL/libGLES*
+  SONAMEs and forwards calls to whichever vendor implementation is
+  installed, selected per-context via EGL vendor JSON or the active GLX
+  display's vendor string. Replaces the pre-2017 alternatives-style mess
+  where Mesa and NVIDIA fought over libGL.so.1.
+sonames:
+  - libGL.so.1
+  - libGLX.so.0
+  - libEGL.so.1
+  - libOpenGL.so.0
+  - libGLESv1_CM.so.1
+  - libGLESv2.so.2
+manifests:
+  egl_vendor_dirs:
+    - share/glvnd/egl_vendor.d/
+discovery:
+  search_paths:
+    - /run/opengl-driver/share/glvnd/egl_vendor.d/
+  env_overrides:
+    - __EGL_VENDOR_LIBRARY_FILENAMES
+    - __EGL_VENDOR_LIBRARY_DIRS
+    - __GLX_VENDOR_LIBRARY_NAME
+runtime_deps:
+  internal:
+    - name: libdrm
+      required: false
+  external:
+    - libc
+    - libpthread
+    - libdl
+nixos_option: implicit-via-mesa
+authoritative_sources:
+  - https://github.com/NVIDIA/libglvnd
+  - nixpkgs:pkgs/by-name/li/libglvnd/package.nix
+notes: |
+  Propagated by pkgs.mesa as a build-and-runtime dep, so the recipe
+  doesn't have to list it explicitly — but it has a stub because
+  Vulkan ICDs do not pull it transitively and detection-only-NVIDIA
+  recipes still need it.

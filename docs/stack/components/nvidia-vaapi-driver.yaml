@@ -1,0 +1,36 @@
+name: nvidia-vaapi-driver
+display_name: nvidia-vaapi-driver (VAAPI bridge to NVDEC)
+tier: 3
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: nvidia-vaapi-driver
+  nixpkgs_attr_32: pkgsi686Linux.nvidia-vaapi-driver
+  kernel_locked: false
+purpose: |
+  Community VAAPI driver (originally by elFarto) that wraps NVIDIA's
+  libnvcuvid.so.1 (NVDEC) behind the VAAPI ABI. Lets VAAPI-only
+  applications (Firefox, some video players) hardware-decode on
+  NVIDIA. Loaded by libva via the `nvidia` driver name.
+sonames:
+  - nvidia_drv_video.so
+manifests: {}
+discovery:
+  search_paths:
+    - /run/opengl-driver/lib/dri/
+runtime_deps:
+  internal:
+    - name: libva
+      required: true
+    - name: nvidia-x11
+      required: true  # specifically libnvcuvid.so.1 from Tier 1
+  external:
+    - libc
+nixos_option: hardware.graphics.extraPackages
+authoritative_sources:
+  - https://github.com/elFarto/nvidia-vaapi-driver
+  - nixpkgs:pkgs/development/libraries/nvidia-vaapi-driver/default.nix
+notes: |
+  Recipe-conditional: include only when NVIDIA is the active vendor
+  AND VAAPI consumers are expected. Falls back gracefully when its
+  Tier-1 backend (libnvcuvid) isn't present. 32-bit availability
+  depends on the nixpkgs channel — check before relying on it.

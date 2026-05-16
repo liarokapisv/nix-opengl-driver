@@ -1,0 +1,34 @@
+name: intel-vaapi-driver
+display_name: Intel legacy VAAPI driver (i965)
+tier: 3
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: intel-vaapi-driver
+  nixpkgs_attr_32: pkgsi686Linux.intel-vaapi-driver
+  kernel_locked: false
+purpose: |
+  Legacy Intel VAAPI driver for Haswell (Gen7.5) and older GPUs.
+  Provides H.264 hardware decode (limited encode). Loaded by libva
+  via the i965 driver name. In maintenance mode upstream.
+sonames:
+  - i965_drv_video.so
+manifests: {}
+discovery:
+  search_paths:
+    - /run/opengl-driver/lib/dri/
+runtime_deps:
+  internal:
+    - name: libva
+      required: true
+    - name: libdrm
+      required: true
+  external:
+    - libc
+nixos_option: hardware.graphics.extraPackages
+authoritative_sources:
+  - https://github.com/intel/intel-vaapi-driver
+  - nixpkgs:pkgs/by-name/in/intel-vaapi-driver/package.nix
+notes: |
+  Recipe-conditional: include only when an Intel GPU at Gen7-or-older
+  is detected. Skip on modern hardware — intel-media-driver supersedes
+  it for Broadwell+.

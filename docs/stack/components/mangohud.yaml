@@ -1,0 +1,44 @@
+name: mangohud
+display_name: MangoHud (Vulkan/GL overlay)
+tier: 3
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: mangohud
+  nixpkgs_attr_32: pkgsi686Linux.mangohud
+  kernel_locked: false
+purpose: |
+  Frame-rate / frametime / hardware-counter overlay. Provides
+  VkLayer_MANGOHUD_overlay as an implicit Vulkan layer plus
+  libMangoHud.so for the OpenGL-side hook. Auto-loads on every
+  Vulkan instance unless disabled.
+sonames:
+  - libMangoHud.so
+  - libMangoHud_dlsym.so
+  - libVkLayer_MANGOHUD.so
+manifests:
+  vulkan_layer_dirs:
+    - share/vulkan/implicit_layer.d/  # MangoHud.json
+discovery:
+  env_overrides:
+    - MANGOHUD
+    - MANGOHUD_CONFIG
+    - MANGOHUD_CONFIGFILE
+    - DISABLE_MANGOHUD
+    - VK_LOADER_LAYERS_DISABLE
+runtime_deps:
+  internal:
+    - name: vulkan-loader
+      required: true
+  external:
+    - libc
+    - libstdc++
+    - libgcc_s
+nixos_option: hardware.graphics.extraPackages
+authoritative_sources:
+  - https://github.com/flightlessmango/MangoHud
+  - nixpkgs:pkgs/tools/graphics/mangohud/default.nix
+notes: |
+  Recipe-conditional: include opportunistically on desktops; never
+  by default in headless / CI environments (the implicit layer adds
+  overhead and noise to every Vulkan call). User config via
+  ~/.config/MangoHud/MangoHud.conf — recipe doesn't manage that.

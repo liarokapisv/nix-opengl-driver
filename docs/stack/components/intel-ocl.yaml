@@ -1,0 +1,34 @@
+name: intel-ocl
+display_name: Intel CPU OpenCL ICD
+tier: 3
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: intel-ocl
+  kernel_locked: false
+purpose: |
+  Legacy Intel OpenCL ICD targeting Intel CPUs (not GPUs). Provides
+  libintelocl.so. Useful for OpenCL workloads that need to fall back
+  to CPU execution on Intel hardware without a discrete or integrated
+  GPU. Rarely useful on modern systems with intel-compute-runtime.
+sonames:
+  - libintelocl.so
+manifests:
+  opencl_vendors:
+    - /etc/OpenCL/vendors/
+discovery:
+  search_paths: []
+runtime_deps:
+  internal:
+    - name: ocl-icd
+      required: true
+  external:
+    - libc
+    - libstdc++
+nixos_option: hardware.graphics.extraPackages
+authoritative_sources:
+  - https://github.com/intel/compute-runtime
+  - nixpkgs:pkgs/by-name/in/intel-ocl/package.nix
+notes: |
+  Recipe-conditional: include only on explicit user opt-in. Most
+  Intel systems use intel-compute-runtime (GPU path) instead.
+  No 32-bit variant.

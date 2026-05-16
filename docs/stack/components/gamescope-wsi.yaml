@@ -1,0 +1,37 @@
+name: gamescope-wsi
+display_name: gamescope WSI Vulkan layer
+tier: 3
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: gamescope  # the layer is part of the gamescope package
+  nixpkgs_attr_32: pkgsi686Linux.gamescope
+  kernel_locked: false
+purpose: |
+  Vulkan WSI (window-system integration) shim used by Valve's
+  gamescope microcompositor. Provides VkLayer_FROG_gamescope_wsi —
+  intercepts Vulkan surface and present calls so gamescope can act
+  as a Wayland-style compositor for a single game.
+sonames:
+  - libVkLayer_FROG_gamescope_wsi.so
+manifests:
+  vulkan_layer_dirs:
+    - share/vulkan/implicit_layer.d/  # VkLayer_FROG_gamescope_wsi.json
+discovery:
+  env_overrides:
+    - ENABLE_GAMESCOPE_WSI
+runtime_deps:
+  internal:
+    - name: vulkan-loader
+      required: true
+  external:
+    - libc
+    - libstdc++
+nixos_option: hardware.graphics.extraPackages
+authoritative_sources:
+  - https://github.com/ValveSoftware/gamescope
+  - nixpkgs:pkgs/by-name/ga/gamescope/package.nix
+notes: |
+  No-op when gamescope itself is not running, so it is safe to leave
+  installed permanently. Recipe-conditional: include when the user
+  has gamescope in their profile or runs Steam with Proton; skip
+  otherwise.

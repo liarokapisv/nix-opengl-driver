@@ -1,0 +1,35 @@
+name: libvdpau-va-gl
+display_name: libvdpau-va-gl (VDPAU-on-VAAPI shim)
+tier: 3
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: libvdpau-va-gl
+  nixpkgs_attr_32: pkgsi686Linux.libvdpau-va-gl
+  kernel_locked: false
+purpose: |
+  Implements the VDPAU ABI on top of VAAPI for decode and OpenGL for
+  presentation. Bridges VDPAU-only applications onto VAAPI-supporting
+  hardware (notably Intel, which has no native VDPAU driver).
+  Older mpv/mplayer builds and some legacy video pipelines benefit.
+sonames:
+  - libvdpau_va_gl.so.1
+manifests: {}
+discovery:
+  search_paths:
+    - /run/opengl-driver/lib/vdpau/
+runtime_deps:
+  internal:
+    - name: libvdpau
+      required: true
+    - name: libva
+      required: true
+  external:
+    - libc
+nixos_option: hardware.graphics.extraPackages
+authoritative_sources:
+  - https://github.com/i-rinat/libvdpau-va-gl
+  - nixpkgs:pkgs/by-name/li/libvdpau-va-gl/package.nix
+notes: |
+  Small and harmless when unused. The older nixpkgs attr vaapiVdpau
+  is an alias for the same upstream source — standardize on
+  libvdpau-va-gl going forward.

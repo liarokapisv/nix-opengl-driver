@@ -1,0 +1,40 @@
+name: ocl-icd
+display_name: OpenCL ICD loader
+tier: 2
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: ocl-icd
+  nixpkgs_attr_32: pkgsi686Linux.ocl-icd
+  kernel_locked: false
+purpose: |
+  The OpenCL ICD loader. Owns libOpenCL.so.1. Discovers vendor ICDs
+  via /etc/OpenCL/vendors/${name}.icd — each file contains one line
+  giving the absolute path to a vendor ICD .so. No JSON, no
+  versioning. Separate from vulkan-loader (different working group,
+  different era).
+sonames:
+  - libOpenCL.so.1
+manifests:
+  opencl_vendors:
+    - /etc/OpenCL/vendors/
+discovery:
+  search_paths:
+    - /etc/OpenCL/vendors/
+  env_overrides:
+    - OCL_ICD_VENDORS
+    - OCL_ICD_FILENAMES
+runtime_deps:
+  internal: []
+  external:
+    - libc
+    - libpthread
+    - libdl
+nixos_option: implicit-via-mesa
+authoritative_sources:
+  - https://github.com/OCL-dev/ocl-icd
+  - nixpkgs:pkgs/by-name/oc/ocl-icd/package.nix
+notes: |
+  /etc/OpenCL/vendors/ is OUTSIDE the /run/opengl-driver tree — it
+  lives at the system root. NixOS materializes it via systemd-tmpfiles;
+  the non-NixOS equivalent is an open recipe question — track in the
+  tool's roadmap, not here.

@@ -1,0 +1,38 @@
+name: rocm-clr-icd
+display_name: AMD ROCm OpenCL ICD (clr.icd)
+tier: 3
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: rocmPackages.clr.icd
+  kernel_locked: false
+purpose: |
+  AMD's production-grade OpenCL ICD on the ROCm stack. Provides
+  libamdocl64.so. Replaces the older standalone rocm-opencl-icd
+  package (renamed when AMD merged the OpenCL and HIP runtimes
+  upstream into "clr" — Common Language Runtime).
+sonames:
+  - libamdocl64.so
+manifests:
+  opencl_vendors:
+    - /etc/OpenCL/vendors/
+discovery:
+  search_paths: []
+runtime_deps:
+  internal:
+    - name: ocl-icd
+      required: true
+    - name: libdrm
+      required: true
+  external:
+    - libc
+    - libstdc++
+    - libelf
+nixos_option: hardware.graphics.extraPackages
+authoritative_sources:
+  - https://github.com/ROCm/clr
+  - nixpkgs:pkgs/development/rocm-modules/6/clr/default.nix
+notes: |
+  Recipe-conditional: include when AMD GPU detected AND user wants
+  OpenCL. ROCm is 64-bit only — no 32-bit variant. HIP applications
+  ship their own runtime in the app closure (Tier 4) — the farm only
+  provides the OpenCL ICD.

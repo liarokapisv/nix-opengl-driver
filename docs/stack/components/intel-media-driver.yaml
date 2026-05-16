@@ -1,0 +1,34 @@
+name: intel-media-driver
+display_name: Intel Media Driver (iHD)
+tier: 3
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: intel-media-driver
+  nixpkgs_attr_32: pkgsi686Linux.intel-media-driver
+  kernel_locked: false
+purpose: |
+  Modern Intel VAAPI driver for Broadwell (Gen8) and newer GPUs.
+  Provides H.264/H.265/AV1/VP9 hardware en/decode. Loaded by libva
+  via the iHD driver name.
+sonames:
+  - iHD_drv_video.so
+manifests: {}
+discovery:
+  search_paths:
+    - /run/opengl-driver/lib/dri/
+runtime_deps:
+  internal:
+    - name: libva
+      required: true
+    - name: libdrm
+      required: true
+  external:
+    - libc
+nixos_option: hardware.graphics.extraPackages
+authoritative_sources:
+  - https://github.com/intel/media-driver
+  - nixpkgs:pkgs/by-name/in/intel-media-driver/package.nix
+notes: |
+  Recipe-conditional: include when an Intel GPU is detected at Gen8+.
+  On Gen7-and-older, use intel-vaapi-driver (the i965 driver) instead.
+  Most modern Intel laptops want this, not intel-vaapi-driver.

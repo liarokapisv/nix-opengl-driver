@@ -1,0 +1,38 @@
+name: vulkan-validation-layers
+display_name: Khronos Vulkan validation layers
+tier: 3
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: vulkan-validation-layers
+  nixpkgs_attr_32: pkgsi686Linux.vulkan-validation-layers
+  kernel_locked: false
+purpose: |
+  Khronos's reference Vulkan validation layer. Provides
+  VkLayer_khronos_validation as an explicit layer — applications
+  must opt in via VK_INSTANCE_LAYERS or VkInstanceCreateInfo. Catches
+  API misuse, lifetime errors, sync issues. Required for every Vulkan
+  developer; never enabled in production.
+sonames:
+  - libVkLayer_khronos_validation.so
+manifests:
+  vulkan_layer_dirs:
+    - share/vulkan/explicit_layer.d/  # VkLayer_khronos_validation.json
+discovery:
+  env_overrides:
+    - VK_INSTANCE_LAYERS
+    - VK_LOADER_LAYERS_ENABLE
+runtime_deps:
+  internal:
+    - name: vulkan-loader
+      required: true
+  external:
+    - libc
+    - libstdc++
+nixos_option: hardware.graphics.extraPackages
+authoritative_sources:
+  - https://github.com/KhronosGroup/Vulkan-ValidationLayers
+  - nixpkgs:pkgs/by-name/vu/vulkan-validation-layers/package.nix
+notes: |
+  Recipe-conditional: include on explicit user opt-in ("developer mode"
+  or similar). Never by default on a desktop install — adds startup
+  overhead even when not activated.

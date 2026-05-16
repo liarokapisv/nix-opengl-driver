@@ -18,8 +18,12 @@ Before doing any non-trivial work in this repo, read:
   contribution workflow, citation vocabulary, code-quality rules,
   commit/PR hygiene, and the hard-no list of changes that will not be
   merged.
+- [`docs/stack/INDEX.md`](./docs/stack/INDEX.md) — ecosystem map:
+  layer-by-layer component inventory (dispatchers, Mesa, NVIDIA,
+  video, compute, window-system, 32-bit, NixOS options, deprecated),
+  with per-component YAML stubs in `docs/stack/components/`.
 
-Both files apply as if their content were inlined here.
+All three files apply as if their content were inlined here.
 
 ## Critical rules (auto-loaded subset)
 

@@ -1,0 +1,49 @@
+name: vulkan-loader
+display_name: Khronos Vulkan loader
+tier: 2
+sourcing:
+  strategy: nixpkgs
+  nixpkgs_attr: vulkan-loader
+  nixpkgs_attr_32: pkgsi686Linux.vulkan-loader
+  kernel_locked: false
+purpose: |
+  The Khronos Vulkan loader. Owns libvulkan.so.1. Discovers vendor
+  ICDs via JSON manifests under share/vulkan/icd.d/ and layers under
+  share/vulkan/{explicit,implicit}_layer.d/. Independent of glvnd —
+  Vulkan was designed after the GL dispatch wars and bakes
+  loader-driver separation into the spec.
+sonames:
+  - libvulkan.so.1
+manifests: {}
+discovery:
+  search_paths:
+    - /run/opengl-driver/share/vulkan/icd.d/
+    - /run/opengl-driver/share/vulkan/explicit_layer.d/
+    - /run/opengl-driver/share/vulkan/implicit_layer.d/
+    - /etc/vulkan/icd.d/
+    - /usr/share/vulkan/icd.d/
+  env_overrides:
+    - VK_ICD_FILENAMES
+    - VK_DRIVER_FILES
+    - VK_LAYER_PATH
+    - VK_ADD_LAYER_PATH
+    - VK_INSTANCE_LAYERS
+    - VK_LOADER_LAYERS_ENABLE
+    - VK_LOADER_LAYERS_DISABLE
+    - VK_LOADER_DEBUG
+runtime_deps:
+  internal: []
+  external:
+    - libc
+    - libpthread
+    - libdl
+nixos_option: implicit-via-mesa
+authoritative_sources:
+  - https://github.com/KhronosGroup/Vulkan-Loader
+  - https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderApplicationInterface.md
+  - https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderDriverInterface.md
+  - nixpkgs:pkgs/by-name/vu/vulkan-loader/package.nix
+notes: |
+  The nixpkgs build is patched to scan /run/opengl-driver/share/vulkan/
+  in addition to standard XDG paths. This is the load-bearing patch
+  for the farm to work on non-NixOS hosts.
