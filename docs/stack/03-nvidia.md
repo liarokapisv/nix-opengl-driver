@@ -101,7 +101,7 @@ kernel-module compilation (we use the host's kernel module — we just
 need matching userspace):
 
 ```nix
-# excerpt mirroring templates/nix-opengl-driver.nvidia.nix.in:26-38
+# excerpt mirroring src/nix_expr.rs (NVIDIA branch)
 nvidia-libs = linuxPackages.nvidiaPackages.mkDriver {
   version    = "${version}";
   sha256_64bit = "${sha256_64bit}";

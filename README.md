@@ -55,10 +55,12 @@ Commands:
   help                Print this message or the help of the given subcommand(s)
 
 Options:
-      --quiet                   Only print the final result (store path) to stdout
+      --quiet                   Suppress `nix build` progress on stdout (build/sync only;
+                                interrogative commands always print their result)
       --force-mesa              Force using the Mesa software stack
       --force-nvidia <VERSION>  Force using NVIDIA with exactly this version
-      --resolve-hashes          Actually resolve real NVIDIA hashes instead of placeholders
+      --resolve-hashes          Resolve real NVIDIA hashes for `code` output
+                                (build/sync always resolve regardless of this flag)
   -h, --help                    Print help
   -V, --version                 Print version
 ```

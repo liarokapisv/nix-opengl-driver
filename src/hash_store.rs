@@ -1,6 +1,6 @@
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use dirs::data_local_dir;
-use libc::geteuid;
+use rustix::process::geteuid;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{collections::HashMap, fs, path::PathBuf};
@@ -13,6 +13,7 @@ struct Mapping {
     map: HashMap<String, String>,
 }
 
+#[non_exhaustive]
 pub struct HashStore {
     data: Mapping,
     path: PathBuf,
@@ -20,29 +21,27 @@ pub struct HashStore {
 
 impl HashStore {
     /// Pick the correct path: global if root, else per-user.
-    fn store_path() -> PathBuf {
-        // if running as root, use the global path
-        if unsafe { geteuid() } == 0 {
-            PathBuf::from(GLOBAL_STORE)
-        } else {
-            // per-user cache under $XDG_STATE_HOME/nix-opengl-driver
-            let mut p = data_local_dir()
-                .unwrap_or_else(|| {
-                    // fallback to ~/.local/state
-                    dirs::home_dir()
-                        .expect("home_dir missing")
-                        .join(".local")
-                        .join("state")
-                })
-                .join("nix-opengl-driver");
-            p.push("hashmap.json");
-            p
+    fn store_path() -> Result<PathBuf> {
+        if geteuid().is_root() {
+            return Ok(PathBuf::from(GLOBAL_STORE));
         }
+
+        // per-user cache under $XDG_DATA_HOME/nix-opengl-driver
+        // (the map is regeneratable from nixpkgs, so the precise
+        // XDG bucket is not load-bearing — we just need a stable
+        // per-user path that survives reboot)
+        let base = data_local_dir()
+            .or_else(|| dirs::home_dir().map(|h| h.join(".local").join("share")))
+            .ok_or_else(|| {
+                anyhow!("cannot resolve per-user data directory: neither $XDG_DATA_HOME nor $HOME is set")
+            })?;
+
+        Ok(base.join("nix-opengl-driver").join("hashmap.json"))
     }
 
     /// Load existing or start empty.
     pub fn load() -> Result<Self> {
-        let path = Self::store_path();
+        let path = Self::store_path().context("resolving hash store path")?;
         let data = if path.exists() {
             let s = fs::read_to_string(&path)
                 .with_context(|| format!("reading hash store at {}", path.display()))?;
@@ -60,9 +59,9 @@ impl HashStore {
     }
 
     /// Insert and immediately persist to disk.
-    /// On PermissionDenied, prints a warning and continues.
-    pub fn insert(&mut self, version: String, hash: String) -> Result<()> {
-        self.data.map.insert(version.clone(), hash.clone());
+    /// On `PermissionDenied`, prints a warning and continues.
+    pub fn insert(&mut self, version: &str, hash: &str) -> Result<()> {
+        self.data.map.insert(version.to_string(), hash.to_string());
         let json_txt =
             serde_json::to_string_pretty(&self.data).context("serializing hash store")?;
 

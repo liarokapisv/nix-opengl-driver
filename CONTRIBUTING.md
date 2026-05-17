@@ -13,7 +13,7 @@
 
 ## Read first
 
-Before touching the recipe, the templates (until they're removed), or
+Before touching the recipe (`src/recipe.rs`, `src/nix_expr.rs`) or
 the detection module, read [`DESIGN.md`](./DESIGN.md). It is the
 authoritative source for the architectural rationale, the libc-ABI
 invariant, the tier classification of GPU userspace, the NixOS

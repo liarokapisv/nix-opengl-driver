@@ -9,7 +9,8 @@ use clap::{ArgGroup, Parser, Subcommand};
         .multiple(false)
 ))]
 pub struct Cli {
-    /// Only print the final result (store path) to stdout
+    /// Suppress `nix build` progress on stdout (build/sync only;
+    /// interrogative commands always print their result)
     #[arg(long)]
     pub quiet: bool,
 
@@ -21,7 +22,8 @@ pub struct Cli {
     #[arg(long, value_name = "VERSION", group = "force")]
     pub force_nvidia: Option<String>,
 
-    /// Actually resolve real NVIDIA hashes instead of placeholders
+    /// Resolve real NVIDIA hashes for `code` output (build/sync
+    /// always resolve regardless of this flag)
     #[arg(long)]
     pub resolve_hashes: bool,
 
@@ -30,6 +32,7 @@ pub struct Cli {
 }
 
 #[derive(Subcommand)]
+#[non_exhaustive]
 pub enum Commands {
     /// Show detected vs active driver and last sync info
     Status,

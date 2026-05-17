@@ -7,7 +7,7 @@ shaped the way it is; this tree enumerates **what** the tool builds
 out of, layer by layer, component by component.
 
 Audience: anyone extending the recipe (`src/recipe.rs`,
-`src/nix_expr.rs`, the `templates/*.nix.in` files) or auditing the
+`src/nix_expr.rs`, `src/recipe.rs`) or auditing the
 farm output. New contributors should read this end-to-end before
 proposing recipe changes.
 
@@ -125,8 +125,8 @@ Per-component machine-readable stubs live under
 - [`../../DESIGN.md`](../../DESIGN.md) — architecture, libc-ABI rule, tier model authority.
 - [`../../CONTRIBUTING.md`](../../CONTRIBUTING.md) — how to add a new component (and a new YAML stub) to the recipe.
 - [`../../CLAUDE.md`](../../CLAUDE.md) — auto-loaded critical rules for AI contributors.
-- [`../../templates/nix-opengl-driver.mesa.nix.in`](../../templates/nix-opengl-driver.mesa.nix.in) and
-  [`../../templates/nix-opengl-driver.nvidia.nix.in`](../../templates/nix-opengl-driver.nvidia.nix.in) — current recipe templates (pending Rust migration).
+- [`../../src/recipe.rs`](../../src/recipe.rs) — `FarmRecipe` (decision layer: which packages go in for which detected driver).
+- [`../../src/nix_expr.rs`](../../src/nix_expr.rs) — `FarmRecipe -> String` (programmatic Nix-expression rendering; replaces the previous Handlebars `templates/*.nix.in` files).
 
 **Upstream:**
 - NixOS `hardware.graphics` module — `nixos/modules/hardware/graphics.nix` (branch `nixos-24.11`).

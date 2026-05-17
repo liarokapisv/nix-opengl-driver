@@ -7,14 +7,14 @@ pub const TMPFILES_CONF: &str = "/etc/tmpfiles.d/nix-opengl-driver.conf";
 
 /// Print the tmpfiles.d rule
 pub fn print_rule() {
-    println!("L {} - - - - {}", RUN_SYMLINK, GCROOT_SYMLINK);
+    println!("L {RUN_SYMLINK} - - - - {GCROOT_SYMLINK}");
 }
 
 /// Install `/etc/tmpfiles.d/nix-opengl-driver.conf`
 pub fn install_rule() -> Result<()> {
-    let rule = format!("L {} - - - - {}\n", RUN_SYMLINK, GCROOT_SYMLINK);
+    let rule = format!("L {RUN_SYMLINK} - - - - {GCROOT_SYMLINK}\n");
     fs::write(TMPFILES_CONF, rule)
-        .with_context(|| format!("writing tmpfiles rule to {}", TMPFILES_CONF))?;
+        .with_context(|| format!("writing tmpfiles rule to {TMPFILES_CONF}"))?;
     println!("Installed tmpfiles.d rule.");
     Command::new("systemd-tmpfiles")
         .args(["--create", "/etc/tmpfiles.d/nix-opengl-driver.conf"])

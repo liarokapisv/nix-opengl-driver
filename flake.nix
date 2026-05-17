@@ -33,10 +33,7 @@
               in
               lib.fileset.toSource {
                 root = unfilteredRoot;
-                fileset = lib.fileset.unions [
-                  (config.rust-project.crane-lib.fileset.commonCargoSources unfilteredRoot)
-                  (lib.fileset.maybeMissing ./templates)
-                ];
+                fileset = config.rust-project.crane-lib.fileset.commonCargoSources unfilteredRoot;
               };
 
             devShells.default = pkgs.mkShell {

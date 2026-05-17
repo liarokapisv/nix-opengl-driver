@@ -355,11 +355,14 @@ reboot. To re-create it:
 
 1. **tmpfiles.d rule** creates the empty `/run/opengl-driver`
    directory at boot.
-2. **systemd-oneshot service** (`nix-opengl-driver-sync.service`,
-   `WantedBy=multi-user.target`, `After=local-fs.target`) runs
-   `nix-opengl-driver sync` — which detects current NVIDIA version,
-   ensures a matching farm exists in `/nix/store`, atomically swaps
-   the `/run/opengl-driver` symlink.
+2. **systemd-oneshot service** (`nix-opengl-driver.service`,
+   `WantedBy=multi-user.target`, `After=nix-daemon.socket
+   local-fs.target`) runs `nix-opengl-driver sync` — which detects
+   current NVIDIA version, ensures a matching farm exists in
+   `/nix/store`, atomically swaps the `/run/opengl-driver` symlink.
+   `nix-daemon.socket` is required for `nix build`; `local-fs.target`
+   guards against hosts where `/nix` lives on a mounted (non-root)
+   filesystem.
 
 For non-systemd inits: deferred. The CLI is usable manually without
 systemd integration.
@@ -393,18 +396,18 @@ This layout is verified against:
 - `nvidia-container-toolkit`'s mount target paths.
 - `nix-gl-host`'s known-good paths.
 
-## Codebase layout target
+## Codebase layout
 
 ```
 src/
   main.rs           — CLI dispatcher
   cli.rs            — clap command enum + flags
-  detect.rs         — host detection (NVIDIA via /proc; /dev/dri/* scan;
-                      /sys/class/drm vendor IDs; ROCm via /dev/kfd)
-  recipe.rs         — HostSummary → FarmRecipe (decides what packages to
-                      include based on detection)
-  nix_expr.rs       — FarmRecipe → Nix expression string (no Handlebars;
-                      programmatic Rust)
+  detect.rs         — host detection (NVIDIA via /proc; /dev/dri/* scan
+                      and /sys/class/drm vendor IDs + /dev/kfd are pending)
+  recipe.rs         — Driver → FarmRecipe (decides what packages to
+                      include; expanding to HostSummary is pending)
+  nix_expr.rs       — FarmRecipe → Nix expression string (programmatic
+                      Rust; replaces the previous Handlebars templates)
   build.rs          — render + `nix-build` invocation
   hash_store.rs     — version → sha256 cache for NVIDIA mkDriver
   service.rs        — systemd unit generation/install
@@ -413,10 +416,10 @@ src/
   utils.rs          — GC-root symlink management
 ```
 
-The `templates/` directory (Handlebars templates) is being removed; its
-content is moving into `src/nix_expr.rs` (programmatic Rust → Nix-
-expression rendering). If a `.nix.in` file still exists at the time you
-read this, that migration is pending.
+The Handlebars-based `templates/*.nix.in` files have been removed; the
+Nix expression is rendered from `src/nix_expr.rs` directly. Future
+structural variation (conditional packages, 32-bit parallel farm) is
+driven by `FarmRecipe` rather than text substitution.
 
 ## Out of scope
 
