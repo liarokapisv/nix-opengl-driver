@@ -151,9 +151,7 @@ const LIB_PATTERNS: &[&str] = &[
     // rasterization helper. Both introduced in driver 595.
     "libnvidia-sandboxutils.so",
     "libnvidia-tileiras.so",
-    // (libnvidia-wayland-client* is REMOVED by nixpkgs's builder.sh —
-    // nixpkgs builds it from source via the separate `egl-wayland`
-    // package. See DENYLIST.)
+    // (libnvidia-wayland-client* is a legacy lib — see DENYLIST.)
 ];
 
 /// NVIDIA-prefixed libraries we deliberately do NOT include in the
@@ -171,9 +169,15 @@ const DENYLIST: &[&str] = &[
     // "built from source". UI helper, not render path.
     "libnvidia-gtk2.so",
     "libnvidia-gtk3.so",
-    // Wayland-client wire protocol helper. builder.sh comment: "built
-    // from source" — nixpkgs builds the EGL Wayland support via the
-    // separate `egl-wayland` package instead of using NVIDIA's binary.
+    // Legacy Wayland-client wire-protocol helper. nixpkgs deletes it
+    // in builder.sh with the comment "built from source" — empirically
+    // misleading: no nixpkgs derivation rebuilds it, because no binary
+    // needs it. On a current Ubuntu 580 install the file isn't even
+    // present, and `libnvidia-egl-wayland.so` (binary or from-source
+    // via `pkgs.egl-wayland`) links only against the standard
+    // `libwayland-{client,server}.so.0`. Looks like an intermediate-
+    // driver-version artifact that NVIDIA dropped. Denylist for the
+    // verify path in case some older driver still has it around.
     "libnvidia-wayland-client.so",
     // PKCS#11 driver-signature helpers. nixpkgs's builder.sh removes
     // them with no replacement (Ubuntu's libnvidia-extra-* still ships
