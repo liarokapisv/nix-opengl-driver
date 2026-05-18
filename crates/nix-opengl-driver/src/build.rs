@@ -102,7 +102,7 @@ pub fn resolve_hash(driver: &Driver, quiet: bool) -> Result<String> {
         let hash = extract_hash(&stderr).context("could not find sha256 in Nix output")?;
 
         // 3) Persist it before returning
-        store.insert(ver.clone(), hash.clone())?;
+        store.insert(ver, &hash)?;
         return Ok(hash);
     }
     // Not NVIDIA → no hash

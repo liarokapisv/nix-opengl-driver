@@ -56,7 +56,8 @@ impl FarmRecipe {
             "libvdpau-va-gl",
             // Vendor ICDs (Tier 3). Unconditional today — see DESIGN.md
             // §"Recipe selection" for the planned vendor-gating work.
-            "amdvlk",
+            // amdvlk was removed from nixpkgs (AMD deprecated it; RADV via
+            // Mesa is the replacement).
             "intel-media-driver",
             "intel-vaapi-driver",
             "intel-ocl",

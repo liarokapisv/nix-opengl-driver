@@ -1,7 +1,9 @@
 let
   pkgs = import <nixpkgs> {
     config.allowUnfree = true;
+    config.nvidia.acceptLicense = true;
   };
+  inherit (pkgs.linuxPackages) nvidiaPackages;
 in
 pkgs.buildEnv {
   name = "nix-opengl-driver";
@@ -14,14 +16,28 @@ pkgs.buildEnv {
 
     vulkan-loader # Vulkan loader
 
-    amdvlk # AMD's alternative open-source Vulkan driver
+    # amdvlk was removed from nixpkgs (AMD deprecated it; RADV via Mesa is
+    # the replacement).
 
     intel-media-driver # Modern VA-API driver for Intel (Broadwell+)
     intel-vaapi-driver # Older VA-API driver for Intel
     intel-ocl # OpenCL for Intel GPUs
     rocmPackages.clr.icd # OpenCL for modern AMD GPUs (ROCm)
 
-    mesa # Core Mesa drivers for OpenGL, Vulkan (RADV), VA-API, and VDPAU
-    mesa.opencl # Clover OpenCL for older AMD/Nouveau
+    (
+      (nvidiaPackages.mkDriver {
+        version = "{{{version}}}";
+        sha256_64bit = "{{{sha256}}}";
+        sha256_aarch64 = "";
+        settingsSha256 = "";
+        persistencedSha256 = "";
+      }).override
+      {
+        libsOnly = true;
+        kernel = null;
+      }
+    )
+    nvidia-vaapi-driver # VA-API support on the NVIDIA GPU
+
   ];
 }

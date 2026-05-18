@@ -1,6 +1,5 @@
 use anyhow::{anyhow, Context, Result};
 use dirs::data_local_dir;
-use rustix::process::geteuid;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{collections::HashMap, fs, path::PathBuf};
@@ -22,7 +21,8 @@ pub struct HashStore {
 impl HashStore {
     /// Pick the correct path: global if root, else per-user.
     fn store_path() -> Result<PathBuf> {
-        if geteuid().is_root() {
+        // SAFETY: geteuid() is async-signal-safe and always succeeds.
+        if unsafe { libc::geteuid() } == 0 {
             return Ok(PathBuf::from(GLOBAL_STORE));
         }
 

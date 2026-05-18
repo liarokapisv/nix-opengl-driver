@@ -33,7 +33,11 @@
               in
               lib.fileset.toSource {
                 root = unfilteredRoot;
-                fileset = config.rust-project.crane-lib.fileset.commonCargoSources unfilteredRoot;
+                fileset = lib.fileset.unions [
+                  (config.rust-project.crane-lib.fileset.commonCargoSources unfilteredRoot)
+                  # Handlebars templates compiled in via include_str!.
+                  (lib.fileset.fileFilter (f: f.hasExt "in") unfilteredRoot)
+                ];
               };
 
             # gpu-probe links against ocl-icd's libOpenCL at build time and
