@@ -132,10 +132,7 @@ const LIB_PATTERNS: &[&str] = &[
     "libnvidia-compiler.so",
     "libnvidia-ngx.so",
     "libnvidia-opencl.so",
-    // PKCS#11 + crypto (driver signature stuff). Ubuntu's
-    // libnvidia-extra-* ships these.
-    "libnvidia-pkcs11.so",
-    "libnvidia-pkcs11-openssl3.so",
+    // (libnvidia-pkcs11* is REMOVED by nixpkgs's builder.sh — see DENYLIST.)
     // Video / encode / decode / capture
     "libnvcuvid.so",
     "libnvidia-encode.so",
@@ -154,31 +151,42 @@ const LIB_PATTERNS: &[&str] = &[
     // rasterization helper. Both introduced in driver 595.
     "libnvidia-sandboxutils.so",
     "libnvidia-tileiras.so",
-    // Wayland client-side helper for the EGL Wayland platform / Present
-    // extension. `libnvidia-egl-wayland.so` and `libGLX_nvidia.so`
-    // dlopen this during EGL init; nvidia-container-toolkit's bind-mount
-    // list also includes it. Build-time `mkDriver libsOnly=true` ships
-    // it. Render path → in the farm.
-    "libnvidia-wayland-client.so",
+    // (libnvidia-wayland-client* is REMOVED by nixpkgs's builder.sh —
+    // nixpkgs builds it from source via the separate `egl-wayland`
+    // package. See DENYLIST.)
 ];
 
 /// NVIDIA-prefixed libraries we deliberately do NOT include in the
 /// farm. These match `looks_nvidia_related` (because they're literally
 /// named `libnvidia-...`) but the verify subcommand should NOT flag
 /// them as coverage gaps. The build-time NVIDIA farm
-/// (`nvidiaPackages.mkDriver libsOnly=true`) doesn't include them
-/// either, and they have transitive deps that aren't in our allowlist.
+/// (`nvidiaPackages.mkDriver`) doesn't include them either: nixpkgs's
+/// `pkgs/os-specific/linux/nvidia-x11/builder.sh` explicitly `rm -f`s
+/// each of these during the install phase, with a comment explaining
+/// why.
 ///
 /// Each entry is a filename prefix (same matching rule as `LIB_PATTERNS`).
 const DENYLIST: &[&str] = &[
-    // GTK3 widget glue for the nvidia-settings GUI. RPMFusion's
-    // `xorg-x11-drv-nvidia-cuda` bundles it; Arch and Debian split it
-    // into the separate `nvidia-settings` package. It's a UI helper,
-    // not a render-path lib. DT_NEEDED libgtk-3 / libglib-2 / libpango /
-    // libcairo — none of which are in our narrow non-libc allowlist.
-    // nvidia-container-toolkit's CDI generator excludes it for the
-    // same reason.
+    // GTK widget glue for the nvidia-settings GUI. builder.sh comment:
+    // "built from source". UI helper, not render path.
+    "libnvidia-gtk2.so",
     "libnvidia-gtk3.so",
+    // Wayland-client wire protocol helper. builder.sh comment: "built
+    // from source" — nixpkgs builds the EGL Wayland support via the
+    // separate `egl-wayland` package instead of using NVIDIA's binary.
+    "libnvidia-wayland-client.so",
+    // PKCS#11 driver-signature helpers. nixpkgs's builder.sh removes
+    // them with no replacement (Ubuntu's libnvidia-extra-* still ships
+    // them, which is why our verify saw them); they're not in the
+    // render/compute path.
+    "libnvidia-pkcs11.so",
+    "libnvidia-pkcs11-openssl3.so",
+    // GLX server-side library and frame-buffer write-back. builder.sh
+    // comment: "handled separately" — these are Xorg-server modules,
+    // not client-loaded libs. Live in /usr/lib/xorg/modules/ on the
+    // host, not in /run/opengl-driver/.
+    "libglx.so",
+    "libnvidia-wfb.so",
 ];
 
 fn is_denylisted(name: &str) -> bool {
