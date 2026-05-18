@@ -132,7 +132,12 @@ const LIB_PATTERNS: &[&str] = &[
     "libnvidia-compiler.so",
     "libnvidia-ngx.so",
     "libnvidia-opencl.so",
-    // (libnvidia-pkcs11* is REMOVED by nixpkgs's builder.sh — see DENYLIST.)
+    // PKCS#11 + crypto. builder.sh deletes the OpenSSL-1.1 variant
+    // (`libnvidia-pkcs11.so*` glob) but NOT the OpenSSL-3 variant —
+    // confirmed by the build-time-vs-.run comparison. So include the
+    // openssl3 flavor in LIB_PATTERNS; the older one stays in
+    // DENYLIST.
+    "libnvidia-pkcs11-openssl3.so",
     // Video / encode / decode / capture
     "libnvcuvid.so",
     "libnvidia-encode.so",
@@ -179,12 +184,13 @@ const DENYLIST: &[&str] = &[
     // driver-version artifact that NVIDIA dropped. Denylist for the
     // verify path in case some older driver still has it around.
     "libnvidia-wayland-client.so",
-    // PKCS#11 driver-signature helpers. nixpkgs's builder.sh removes
-    // them with no replacement (Ubuntu's libnvidia-extra-* still ships
-    // them, which is why our verify saw them); they're not in the
-    // render/compute path.
+    // PKCS#11 driver-signature helper. builder.sh's glob
+    // `libnvidia-pkcs11.so*` matches only the OpenSSL-1.1-linked
+    // variant — NOT the `-openssl3` variant which has a different
+    // basename. The build-time-vs-.run comparison confirmed this:
+    // libnvidia-pkcs11-openssl3.so.<VER> is in BOTH the nixpkgs farm
+    // and NVIDIA's release. So we deny only the narrower one.
     "libnvidia-pkcs11.so",
-    "libnvidia-pkcs11-openssl3.so",
     // GLX server-side library and frame-buffer write-back. builder.sh
     // comment: "handled separately" — these are Xorg-server modules,
     // not client-loaded libs. Live in /usr/lib/xorg/modules/ on the
@@ -497,6 +503,178 @@ fn surface_manifests(root: &Path, fs_roots: &[PathBuf]) -> Result<usize> {
         count += 1;
     }
     Ok(count)
+}
+
+/// Walk a directory and collect canonical SONAMEs for every ELF
+/// `.so` file in it. Symlink aliases inside the directory collapse to
+/// their canonical SONAME, so e.g. `libcuda.so` + `libcuda.so.1` +
+/// `libcuda.so.575.64.05` (where each is a symlink chain ending at one
+/// real file) all dedupe to `libcuda.so.1`.
+///
+/// Files with no DT_SONAME or that aren't ELFs are skipped. The
+/// resulting set is the "what NVIDIA libs are in this tree" identifier
+/// space, suitable for diffing between two trees (e.g. a nixpkgs-built
+/// `nvidia_x11.out` farm vs a raw `.run`-extracted directory).
+///
+/// Walks one level of subdirectories too, because nixpkgs's
+/// `nvidia-x11/builder.sh` moves VDPAU drivers into a `vdpau/`
+/// subdirectory of the lib output.
+pub fn enumerate_lib_sonames(dir: &Path) -> Result<std::collections::BTreeSet<String>> {
+    use std::collections::BTreeSet;
+    let mut sonames: BTreeSet<String> = BTreeSet::new();
+    collect_sonames_in(dir, &mut sonames);
+    // One level of subdirs (for nixpkgs's vdpau/ subdir).
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                collect_sonames_in(&entry.path(), &mut sonames);
+            }
+        }
+    }
+    Ok(sonames)
+}
+
+fn collect_sonames_in(dir: &Path, out: &mut std::collections::BTreeSet<String>) {
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let canon = match fs::canonicalize(&path) {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
+        let basename = canon.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !basename.contains(".so") {
+            continue;
+        }
+        let pe = std::process::Command::new("patchelf")
+            .arg("--print-soname")
+            .arg(&canon)
+            .output();
+        let pe = match pe {
+            Ok(o) if o.status.success() => o,
+            _ => continue,
+        };
+        let soname = String::from_utf8_lossy(&pe.stdout).trim().to_string();
+        if !soname.is_empty() {
+            out.insert(soname);
+        }
+    }
+}
+
+/// Filter `sonames` down to just the ones that look NVIDIA-related.
+/// Drops nixpkgs's `buildEnv`-added loader/dispatcher libs (libvulkan,
+/// libva*, libvdpau, libigfxcmrt, etc.) that aren't part of NVIDIA's
+/// official release — we don't want them muddying the build-time-vs-
+/// .run-installer comparison.
+fn filter_to_nvidia_sonames<I>(sonames: I) -> std::collections::BTreeSet<String>
+where
+    I: IntoIterator<Item = String>,
+{
+    sonames
+        .into_iter()
+        .filter(|s| looks_nvidia_related(s))
+        .collect()
+}
+
+/// Result of a `verify-build-time-nvidia` comparison: the nixpkgs
+/// build-time farm's lib set vs. the canonical `.run`-installer set
+/// at the same driver version.
+#[non_exhaustive]
+#[derive(Debug, Default)]
+pub struct BuildTimeReport {
+    pub version: String,
+    /// SONAMEs in the nixpkgs `nvidia_x11.out` farm.
+    pub nixpkgs_libs: Vec<String>,
+    /// SONAMEs in the `.run`-installer extraction (the canonical set
+    /// NVIDIA itself ships).
+    pub run_libs: Vec<String>,
+    /// SONAMEs in BOTH trees — i.e., libs nixpkgs correctly carries
+    /// forward from NVIDIA's release.
+    pub common: Vec<String>,
+    /// SONAMEs in `.run` but NOT in the nixpkgs farm AND that match a
+    /// DENYLIST entry — expected, this is the set nixpkgs's
+    /// `builder.sh` deliberately deletes.
+    pub run_only_expected: Vec<String>,
+    /// SONAMEs in `.run` but NOT in the nixpkgs farm AND that DON'T
+    /// match DENYLIST — a regression signal. Means either a new lib
+    /// nixpkgs's mkDriver dropped silently, or our DENYLIST is missing
+    /// an entry.
+    pub run_only_unexpected: Vec<String>,
+    /// SONAMEs in the nixpkgs farm but NOT in `.run` — should always
+    /// be empty; if non-empty, nixpkgs is somehow synthesising libs
+    /// that aren't in NVIDIA's release.
+    pub nixpkgs_only: Vec<String>,
+}
+
+impl BuildTimeReport {
+    pub fn is_clean(&self) -> bool {
+        self.run_only_unexpected.is_empty() && self.nixpkgs_only.is_empty()
+    }
+}
+
+/// Match a SONAME against our LIB_PATTERNS/DENYLIST naming style.
+/// Both `LIB_PATTERNS` entries (like `libcuda.so`) and SONAMEs (like
+/// `libcuda.so.1`) follow the same `<basename>.so[.<version>]`
+/// convention, so prefix matching is enough.
+fn soname_matches_prefix_list(soname: &str, prefixes: &[&str]) -> bool {
+    prefixes
+        .iter()
+        .any(|p| soname == *p || soname.starts_with(&format!("{p}.")))
+}
+
+/// Compare the nixpkgs build-time NVIDIA farm against the canonical
+/// `.run`-installer set for the same driver version.
+///
+/// - `nixpkgs_farm_lib_dir`: path to `<nixpkgs-farm>/lib/`, typically
+///   produced by `build::build_farm(&Driver::Nvidia(version), …)`.
+/// - `run_extract_dir`: directory holding the raw output of
+///   `sh NVIDIA-Linux-x86_64-<VER>.run --extract-only --target <DIR>`.
+///   Top-level `.so.*` files are the canonical NVIDIA libraries
+///   before any distro repackaging.
+pub fn verify_build_time(
+    version: &str,
+    nixpkgs_farm_lib_dir: &Path,
+    run_extract_dir: &Path,
+) -> Result<BuildTimeReport> {
+    // Our nixpkgs farm template includes loader/dispatcher packages
+    // (vulkan-loader, libva, libvdpau, intel-media-driver, etc.) in
+    // its buildEnv. Those aren't part of NVIDIA's .run release and
+    // shouldn't muddy this comparison. Filter both sides down to
+    // NVIDIA-looking SONAMEs only — the test is "does nixpkgs's
+    // NVIDIA shipping match NVIDIA's NVIDIA shipping", not "is the
+    // farm a superset of NVIDIA's release".
+    let nixpkgs_set = filter_to_nvidia_sonames(enumerate_lib_sonames(nixpkgs_farm_lib_dir)?);
+    let run_set = filter_to_nvidia_sonames(enumerate_lib_sonames(run_extract_dir)?);
+
+    let common: Vec<String> = nixpkgs_set.intersection(&run_set).cloned().collect();
+    let mut nixpkgs_only: Vec<String> = nixpkgs_set.difference(&run_set).cloned().collect();
+    nixpkgs_only.sort();
+
+    let run_only: Vec<String> = run_set.difference(&nixpkgs_set).cloned().collect();
+    let mut run_only_expected = Vec::new();
+    let mut run_only_unexpected = Vec::new();
+    for s in run_only {
+        if soname_matches_prefix_list(&s, DENYLIST) {
+            run_only_expected.push(s);
+        } else {
+            run_only_unexpected.push(s);
+        }
+    }
+    run_only_expected.sort();
+    run_only_unexpected.sort();
+
+    Ok(BuildTimeReport {
+        version: version.to_string(),
+        nixpkgs_libs: nixpkgs_set.into_iter().collect(),
+        run_libs: run_set.into_iter().collect(),
+        common,
+        run_only_expected,
+        run_only_unexpected,
+        nixpkgs_only,
+    })
 }
 
 /// Result of a `verify-host-nvidia` comparison.

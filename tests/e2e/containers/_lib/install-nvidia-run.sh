@@ -33,7 +33,10 @@ WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
 echo "==> Downloading NVIDIA ${NVIDIA_VERSION} from ${INSTALLER_URL}"
-curl --fail --location --silent --show-error \
+# NVIDIA's CDN occasionally drops connections under load; retry a few
+# times with backoff before bailing.
+curl --fail --location --show-error \
+     --retry 5 --retry-delay 10 --retry-connrefused \
      -o "$WORKDIR/installer.run" \
      "$INSTALLER_URL"
 chmod +x "$WORKDIR/installer.run"

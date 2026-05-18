@@ -255,6 +255,78 @@ fn main() -> Result<()> {
             println!();
             println!("OK: farm covers every NVIDIA library in source");
         }
+        cli::Commands::VerifyBuildTimeNvidia { version, reference } => {
+            // 1. Build the nixpkgs farm for this version. resolve_hash
+            //    + build_farm handle the two-phase hash-discovery flow.
+            let driver = Driver::Nvidia(version.clone());
+            info!("Building nixpkgs farm for NVIDIA {version}");
+            let nixpkgs_farm = build::build_farm(&driver, cli.quiet)
+                .with_context(|| format!("building nixpkgs farm for NVIDIA {version}"))?;
+            let nixpkgs_lib_dir = nixpkgs_farm.join("lib");
+
+            // 2. Run the diff against the supplied .run-extracted dir.
+            let report = host_nvidia::verify_build_time(&version, &nixpkgs_lib_dir, &reference)
+                .with_context(|| {
+                    format!(
+                        "diffing nixpkgs farm {} vs .run reference {}",
+                        nixpkgs_lib_dir.display(),
+                        reference.display()
+                    )
+                })?;
+
+            // 3. Print the report.
+            println!("driver:  {}", report.version);
+            println!("nixpkgs: {}", nixpkgs_lib_dir.display());
+            println!("ref:     {}", reference.display());
+            println!();
+            println!("nixpkgs farm libs ({}):", report.nixpkgs_libs.len());
+            for s in &report.nixpkgs_libs {
+                println!("  {s}");
+            }
+            println!(".run reference libs ({}):", report.run_libs.len());
+            for s in &report.run_libs {
+                println!("  {s}");
+            }
+            println!("common ({}):", report.common.len());
+            println!(
+                "deleted-by-nixpkgs (expected per DENYLIST, {}):",
+                report.run_only_expected.len()
+            );
+            for s in &report.run_only_expected {
+                println!("  - {s}");
+            }
+
+            if !report.is_clean() {
+                eprintln!();
+                if !report.run_only_unexpected.is_empty() {
+                    eprintln!(
+                        "FAIL: {} lib(s) in .run reference but missing from nixpkgs farm \
+                         AND not on DENYLIST — either a new lib nixpkgs's mkDriver \
+                         dropped silently, or DENYLIST is missing an entry:",
+                        report.run_only_unexpected.len()
+                    );
+                    for s in &report.run_only_unexpected {
+                        eprintln!("  ? {s}");
+                    }
+                }
+                if !report.nixpkgs_only.is_empty() {
+                    eprintln!(
+                        "FAIL: {} lib(s) in nixpkgs farm that aren't in NVIDIA's .run \
+                         release — nixpkgs is synthesising libs unexpectedly:",
+                        report.nixpkgs_only.len()
+                    );
+                    for s in &report.nixpkgs_only {
+                        eprintln!("  + {s}");
+                    }
+                }
+                std::process::exit(1);
+            }
+            println!();
+            println!(
+                "OK: nixpkgs farm matches .run reference (every difference is a \
+                 builder.sh deletion expected by DENYLIST)"
+            );
+        }
     }
 
     Ok(())

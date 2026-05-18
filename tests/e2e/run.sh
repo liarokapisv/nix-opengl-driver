@@ -92,6 +92,37 @@ for distro in "${NVIDIA_DISTROS[@]}"; do
   done
 done
 
+# ----- Tier 3: build-time-vs-.run comparison -----
+# Validates that nixpkgs's `nvidiaPackages.mkDriver { version=V; }`
+# produces a library set equivalent to NVIDIA's official .run installer
+# at the same V, modulo libs nixpkgs's builder.sh deliberately deletes.
+# No distro dimension here — mkDriver is distro-independent. Iterates
+# the same three pinned versions as Tier 2.
+echo "==> Building build-time-vs-.run comparison images"
+declare -A BT_STATUS
+for v in "${NVIDIA_VERSIONS[@]}"; do
+  echo "    - nvidia-build-time @ $v"
+  if docker build -q \
+      --build-arg "NVIDIA_VERSION=$v" \
+      -f tests/e2e/containers/nvidia-build-time/Dockerfile \
+      -t "gpu-probe-nvidia-build-time-${v}" . ; then
+    BT_STATUS["$v"]=pending
+  else
+    BT_STATUS["$v"]=build-failed
+  fi
+done
+
+echo "==> Running verify-build-time-nvidia in each pinned image"
+for v in "${NVIDIA_VERSIONS[@]}"; do
+  [ "${BT_STATUS["$v"]}" = "build-failed" ] && continue
+  log="$RESULTS_DIR/nvidia-host/build-time-${v}.log"
+  if docker run --rm "gpu-probe-nvidia-build-time-${v}" > "$log" 2>&1; then
+    BT_STATUS["$v"]=ok
+  else
+    BT_STATUS["$v"]=fail
+  fi
+done
+
 # ----- Summary -----
 echo
 echo "Mesa probe matrix"
@@ -119,6 +150,18 @@ for distro in "${NVIDIA_DISTROS[@]}"; do
   echo
 done
 
+echo
+echo "NVIDIA build-time-vs-.run comparison (nixpkgs mkDriver vs upstream)"
+echo "-------------------------------------------------------------------"
+printf "%-16s" "version"
+for v in "${NVIDIA_VERSIONS[@]}"; do printf " %-13s" "$v"; done
+echo
+printf "%-16s" "nixpkgs-vs-run"
+for v in "${NVIDIA_VERSIONS[@]}"; do
+  printf " %-13s" "${BT_STATUS["$v"]}"
+done
+echo
+
 # ----- Exit -----
 fail=0
 for k in "${!MESA_STATUS[@]}"; do
@@ -126,6 +169,11 @@ for k in "${!MESA_STATUS[@]}"; do
 done
 for k in "${!NVIDIA_STATUS[@]}"; do
   case "${NVIDIA_STATUS[$k]}" in
+    fail|build-failed) fail=1 ;;
+  esac
+done
+for k in "${!BT_STATUS[@]}"; do
+  case "${BT_STATUS[$k]}" in
     fail|build-failed) fail=1 ;;
   esac
 done

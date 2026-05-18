@@ -17,7 +17,9 @@ RUN curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/
     | sh -s -- install linux --init none --no-confirm \
         --extra-conf "experimental-features = nix-command flakes" \
         --extra-conf "substituters = https://cache.nixos.org/" \
-        --extra-conf "trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
+        --extra-conf "trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=" \
+        --extra-conf "extra-substituters = " \
+        --extra-conf "extra-trusted-public-keys = "
 
 ENV PATH=/nix/var/nix/profiles/default/bin:$PATH
 

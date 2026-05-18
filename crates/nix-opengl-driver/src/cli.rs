@@ -169,6 +169,26 @@ pub enum Commands {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+
+    /// Build the nixpkgs build-time NVIDIA farm at a pinned version
+    /// and diff its library set against the canonical `.run`-installer
+    /// extraction at the same version. Catches drift between nixpkgs's
+    /// `nvidiaPackages.mkDriver` and NVIDIA's official release.
+    /// Exits non-zero if the nixpkgs farm omits libs that aren't on the
+    /// DENYLIST, or synthesises libs not in NVIDIA's release.
+    VerifyBuildTimeNvidia {
+        /// NVIDIA driver version to build (e.g. `575.64.05`). The
+        /// matching `.run` installer must be available at the URL
+        /// referenced by `--reference`.
+        #[arg(long, value_name = "VERSION")]
+        version: String,
+        /// Directory containing the canonical `.run`-installer
+        /// extraction for the same version (raw output of
+        /// `sh NVIDIA-Linux-x86_64-<VER>.run --extract-only --target
+        /// <DIR>`).
+        #[arg(long, value_name = "DIR")]
+        reference: PathBuf,
+    },
 }
 
 #[cfg(test)]

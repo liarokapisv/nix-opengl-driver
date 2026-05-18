@@ -13,14 +13,17 @@ Ongoing work that is **deferred** from the current focus (Mesa containers + loca
 
 ## NVIDIA test coverage
 
-- **Use the build-time NVIDIA farm as the canonical reference — NEXT.** Today `LIB_PATTERNS` is hand-curated from observed Ubuntu/Arch/Fedora .debs plus a denylist of UI-helper libs (`libnvidia-gtk3.so` etc.). This is the wrong direction: the nixpkgs `nvidiaPackages.mkDriver { libsOnly = true; }` derivation is **authoritative** — it's what NixOS uses, it must by definition contain every render/compute lib a nixpkgs binary needs, and `libsOnly = true` already excludes the UI helpers. Next pass:
-  1. Build the nixpkgs farm at a stable version (e.g. `nix-opengl-driver build --nvidia-build-time 550.144.03`).
-  2. Extract the lib SONAME set from `<farm>/lib/` (each `patchelf --print-soname`).
-  3. Replace the hand-curated `LIB_PATTERNS` with that SONAME-derived set (or have `verify-host-nvidia --reference <BUILT_FARM>` use it directly without baking patterns into source).
-  4. Extend `verify-host-nvidia` with `--reference <DIR>` so the comparison is host-nvidia farm vs. the built reference, with a *third* report bucket "distro-extra libs" (in source, not in reference) that's informational rather than failing — that's where `libnvidia-gtk3` will land cleanly on Fedora.
-  5. The Ubuntu/Arch/Fedora NVIDIA containers each detect the apt-installed driver version, build a matching reference, and run the three-way comparison.
+- **`verify-build-time-nvidia` subcommand — LANDED.** Builds the nixpkgs `nvidiaPackages.mkDriver` farm at a pinned version and diffs its NVIDIA-library SONAME set against the canonical `.run`-installer extraction at the same version. Catches drift between nixpkgs's `mkDriver` and NVIDIA's official release. The diff is classified into:
+  - **common**: libs in BOTH trees (the happy case).
+  - **deleted-by-nixpkgs (expected per DENYLIST)**: libs nixpkgs's `builder.sh` deliberately removes — should match DENYLIST entries.
+  - **run_only_unexpected** (FAIL): libs in NVIDIA's release that nixpkgs dropped without a DENYLIST entry — either a new release added a lib we need to surface or DENYLIST is missing an entry.
+  - **nixpkgs_only** (FAIL): libs in nixpkgs farm not in NVIDIA's release — would indicate nixpkgs is synthesising libs unexpectedly.
 
-  Until this lands, `LIB_PATTERNS` + `DENYLIST` is a best-effort approximation. Each commit that touches them should ideally be validated against a freshly-built nixpkgs farm.
+  Both sides are filtered to NVIDIA-prefixed SONAMEs only (via `looks_nvidia_related`), so the buildEnv-added loader/dispatcher libs (`vulkan-loader`, `libva`, `libvdpau`, `intel-media-driver` from our `nvidia.nix.in`) don't muddy the comparison. `enumerate_lib_sonames` walks one level of subdirectories so nixpkgs's `lib/vdpau/` placement of `libvdpau_nvidia` is found.
+
+  Container at `tests/e2e/containers/nvidia-build-time/Dockerfile` (single Ubuntu base, no distro dimension — `mkDriver` is distro-independent). `tests/e2e/run.sh` runs it as Tier 3 across the same 3 pinned versions as Tier 2 (535.230.02 / 550.163.01 / 575.64.05).
+
+  **What this comparison surfaced on first real run (575.64.05)**: my DENYLIST mistakenly listed `libnvidia-pkcs11-openssl3.so` — but `builder.sh`'s glob `libnvidia-pkcs11.so*` only matches the OpenSSL-1.1 variant; the `-openssl3` flavor is a different basename and nixpkgs keeps it. Fixed: `libnvidia-pkcs11-openssl3.so` moved back into `LIB_PATTERNS`, only `libnvidia-pkcs11.so` stays in DENYLIST.
 
 
 - **`verify-host-nvidia` subcommand — LANDED.** Point it at a `.deb`-extraction root (from `dpkg-deb -x libnvidia-*.deb <dir>`) via `--source`, optionally `--out` for the assembled comparison farm. The command runs `host_nvidia::assemble_with(HostScan::rebased_under(<dir>))`, then computes two diffs against the source tree:
