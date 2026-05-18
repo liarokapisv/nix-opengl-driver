@@ -125,9 +125,12 @@ const LIB_PATTERNS: &[&str] = &[
     "libnvidia-egl-wayland.so",
     "libnvidia-egl-wayland2.so",
     "libnvidia-egl-gbm.so",
+    "libnvidia-egl-xcb.so", // EGL+XCB shim, ships with 575+
+    "libnvidia-egl-xlib.so", // EGL+Xlib shim, ships with 575+
     // Compute / JIT
     "libnvidia-cfg.so",
     "libnvidia-nvvm.so",
+    "libnvidia-nvvm70.so", // ABI-bumped NVVM, ships alongside libnvidia-nvvm.so on 580+
     "libnvidia-ptxjitcompiler.so",
     "libnvidia-fatbinaryloader.so",
     "libnvidia-gpucomp.so",
@@ -147,6 +150,11 @@ const LIB_PATTERNS: &[&str] = &[
     "libnvoptix.so",
     // VDPAU
     "libvdpau_nvidia.so",
+    // Driver API surface, present/vsync, Vulkan SC — all introduced in
+    // recent driver releases (570/575/580).
+    "libnvidia-api.so",
+    "libnvidia-present.so",
+    "libnvidia-vksc-core.so",
 ];
 
 /// Narrow set of non-libc transitive deps NVIDIA libraries may need
@@ -511,6 +519,12 @@ fn looks_nvidia_related(name: &str) -> bool {
         || name == "libnvcuvid.so"
         || name.starts_with("libnvoptix.")
         || name == "libnvoptix.so"
+        // Catch-all for the `libnv*` family that isn't already covered
+        // above — driver releases occasionally introduce new libs in
+        // this namespace (e.g. libnvvm70.so on 580). The verify
+        // subcommand will still flag them as uncovered if they aren't
+        // in LIB_PATTERNS.
+        || name.starts_with("libnv")
         || name.starts_with("libvdpau_nvidia.")
         || name == "libvdpau_nvidia.so"
 }

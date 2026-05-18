@@ -53,6 +53,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y \
     libnvidia-encode-${NVIDIA_VERSION} \
     libnvidia-cfg1-${NVIDIA_VERSION} \
     libnvidia-fbc1-${NVIDIA_VERSION} \
+    nvidia-utils-${NVIDIA_VERSION} \
  && rm -rf /var/lib/apt/lists/*
 
 # Nix.
