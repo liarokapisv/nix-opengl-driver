@@ -195,7 +195,7 @@ fn main() -> Result<()> {
                 Some(p) => p,
                 None => tempfile::TempDir::new()
                     .context("creating tempdir for verification farm")?
-                    .into_path(),
+                    .keep(),
             };
             let report = host_nvidia::verify_against_source(&source, &farm_root)
                 .with_context(|| {
@@ -216,10 +216,6 @@ fn main() -> Result<()> {
             println!("manifests ({}):", report.manifests.len());
             for m in &report.manifests {
                 println!("  {m}");
-            }
-            println!("binaries ({}):", report.binaries.len());
-            for b in &report.binaries {
-                println!("  {b}");
             }
 
             if !report.uncovered_nvidia_libs.is_empty() {
@@ -278,10 +274,9 @@ fn host_farm_path(cli: &cli::Cli) -> PathBuf {
 
 fn print_host_farm_summary(farm: &host_nvidia::HostFarm) {
     eprintln!(
-        "host-NVIDIA farm: {} libs, {} manifests, {} binaries{}",
+        "host-NVIDIA farm: {} libs, {} manifests{}",
         farm.n_libs,
         farm.n_manifests,
-        farm.n_binaries,
         if farm.patchelf_ran {
             ""
         } else {

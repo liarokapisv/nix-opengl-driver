@@ -50,19 +50,16 @@ const DEFAULT_LIB_DIRS: &[&str] = &[
 /// `usr/share/vulkan/icd.d/nvidia_icd.x86_64.json` etc.
 const DEFAULT_FS_ROOTS: &[&str] = &["/"];
 
-const DEFAULT_BIN_DIRS: &[&str] = &["/usr/bin", "/bin"];
-
 /// Where on the filesystem to look for NVIDIA artifacts. Production
-/// callers use `HostScan::default()` (the well-known multiarch +
-/// `/usr/bin` layout); tests and the `verify-host-nvidia` subcommand
-/// point this at an arbitrary root (e.g. the directory produced by
-/// `dpkg-deb -x` against Ubuntu's `libnvidia-*.deb` family).
+/// callers use `HostScan::default()` (the well-known multiarch layout);
+/// tests and the `verify-host-nvidia` subcommand point this at an
+/// arbitrary root (e.g. the directory produced by `dpkg-deb -x`
+/// against Ubuntu's `libnvidia-*.deb` family).
 #[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct HostScan {
     pub lib_dirs: Vec<PathBuf>,
     pub fs_roots: Vec<PathBuf>,
-    pub bin_dirs: Vec<PathBuf>,
 }
 
 impl Default for HostScan {
@@ -70,7 +67,6 @@ impl Default for HostScan {
         Self {
             lib_dirs: DEFAULT_LIB_DIRS.iter().map(PathBuf::from).collect(),
             fs_roots: DEFAULT_FS_ROOTS.iter().map(PathBuf::from).collect(),
-            bin_dirs: DEFAULT_BIN_DIRS.iter().map(PathBuf::from).collect(),
         }
     }
 }
@@ -79,7 +75,7 @@ impl HostScan {
     /// Rebase a default scan onto a single root prefix. Useful for
     /// pointing the scanner at a `.deb`-extraction tmpdir whose layout
     /// mirrors a Debian/Ubuntu install (`./usr/lib/x86_64-linux-gnu`,
-    /// `./usr/share/...`, `./usr/bin/...`, etc.).
+    /// `./usr/share/...`, etc.).
     pub fn rebased_under(root: &Path) -> Self {
         let prefix = |p: &str| -> PathBuf {
             // Trim leading "/" so .join works.
@@ -88,7 +84,6 @@ impl HostScan {
         Self {
             lib_dirs: DEFAULT_LIB_DIRS.iter().map(|p| prefix(p)).collect(),
             fs_roots: vec![root.to_path_buf()],
-            bin_dirs: DEFAULT_BIN_DIRS.iter().map(|p| prefix(p)).collect(),
         }
     }
 }
@@ -155,7 +150,42 @@ const LIB_PATTERNS: &[&str] = &[
     "libnvidia-api.so",
     "libnvidia-present.so",
     "libnvidia-vksc-core.so",
+    // Sandbox utilities (GSP-firmware process isolation) + tile-based
+    // rasterization helper. Both introduced in driver 595.
+    "libnvidia-sandboxutils.so",
+    "libnvidia-tileiras.so",
+    // Wayland client-side helper for the EGL Wayland platform / Present
+    // extension. `libnvidia-egl-wayland.so` and `libGLX_nvidia.so`
+    // dlopen this during EGL init; nvidia-container-toolkit's bind-mount
+    // list also includes it. Build-time `mkDriver libsOnly=true` ships
+    // it. Render path → in the farm.
+    "libnvidia-wayland-client.so",
 ];
+
+/// NVIDIA-prefixed libraries we deliberately do NOT include in the
+/// farm. These match `looks_nvidia_related` (because they're literally
+/// named `libnvidia-...`) but the verify subcommand should NOT flag
+/// them as coverage gaps. The build-time NVIDIA farm
+/// (`nvidiaPackages.mkDriver libsOnly=true`) doesn't include them
+/// either, and they have transitive deps that aren't in our allowlist.
+///
+/// Each entry is a filename prefix (same matching rule as `LIB_PATTERNS`).
+const DENYLIST: &[&str] = &[
+    // GTK3 widget glue for the nvidia-settings GUI. RPMFusion's
+    // `xorg-x11-drv-nvidia-cuda` bundles it; Arch and Debian split it
+    // into the separate `nvidia-settings` package. It's a UI helper,
+    // not a render-path lib. DT_NEEDED libgtk-3 / libglib-2 / libpango /
+    // libcairo — none of which are in our narrow non-libc allowlist.
+    // nvidia-container-toolkit's CDI generator excludes it for the
+    // same reason.
+    "libnvidia-gtk3.so",
+];
+
+fn is_denylisted(name: &str) -> bool {
+    DENYLIST
+        .iter()
+        .any(|p| name == *p || name.starts_with(&format!("{p}.")))
+}
 
 /// Narrow set of non-libc transitive deps NVIDIA libraries may need
 /// that CLAUDE.md explicitly permits sourcing from the host
@@ -207,14 +237,13 @@ const MANIFESTS: &[ManifestSpec] = &[
     },
 ];
 
-/// Host binaries to surface so the user can introspect the farm with
-/// the same `nvidia-smi` etc. they had on the host.
-const BINARY_NAMES: &[&str] = &[
-    "nvidia-smi",
-    "nvidia-debugdump",
-    "nvidia-cuda-mps-control",
-    "nvidia-cuda-mps-server",
-];
+// Note: we deliberately do NOT surface binaries (nvidia-smi,
+// nvidia-debugdump, nvidia-cuda-mps-*) into the farm. The nixpkgs
+// build-time reference (`mkDriver libsOnly=true`) doesn't ship them
+// either — they're userland tools, not render/compute libraries.
+// /run/opengl-driver on NixOS is libs-only; users get nvidia-smi from
+// the host's /usr/bin (apt-installed) or via
+// `nix shell nixpkgs#linuxPackages.nvidia_x11 -c nvidia-smi`.
 
 /// Summary of an assembly run.
 #[non_exhaustive]
@@ -225,8 +254,6 @@ pub struct HostFarm {
     pub n_libs: usize,
     /// ICD / EGL / OpenCL manifests symlinked.
     pub n_manifests: usize,
-    /// Binaries symlinked.
-    pub n_binaries: usize,
     /// Whether patchelf was available and ran on every copied lib.
     pub patchelf_ran: bool,
 }
@@ -282,13 +309,11 @@ pub fn assemble_with(root: &Path, scan: &HostScan) -> Result<HostFarm> {
     }
 
     let n_manifests = surface_manifests(root, &scan.fs_roots)?;
-    let n_binaries = surface_binaries(root, &scan.bin_dirs)?;
 
     Ok(HostFarm {
         root: root.to_path_buf(),
         n_libs: copied_main.len() + copied_trans.len(),
         n_manifests,
-        n_binaries,
         patchelf_ran: patchelf_ok,
     })
 }
@@ -484,8 +509,6 @@ pub struct VerifyReport {
     pub uncovered_nvidia_libs: Vec<String>,
     /// Manifests surfaced (relative to farm root).
     pub manifests: Vec<String>,
-    /// Binaries surfaced (relative to farm root).
-    pub binaries: Vec<String>,
 }
 
 impl VerifyReport {
@@ -564,9 +587,6 @@ pub fn verify_against_source(source_root: &Path, farm_root: &Path) -> Result<Ver
     manifests.extend(list_relative_symlinks(farm_root, "etc"));
     manifests.sort();
 
-    let mut binaries = list_relative_symlinks(farm_root, "bin");
-    binaries.sort();
-
     Ok(VerifyReport {
         source_libs: {
             let mut v = covered;
@@ -585,7 +605,6 @@ pub fn verify_against_source(source_root: &Path, farm_root: &Path) -> Result<Ver
             v
         },
         manifests,
-        binaries,
     })
 }
 
@@ -632,7 +651,7 @@ fn enumerate_source_libs(lib_dirs: &[PathBuf]) -> (Vec<String>, Vec<String>) {
 
             if matches_lib_patterns(name_str) {
                 covered.insert(canon_base);
-            } else if looks_nvidia_related(name_str) {
+            } else if looks_nvidia_related(name_str) && !is_denylisted(name_str) {
                 uncovered.insert(canon_base);
             }
         }
@@ -686,25 +705,6 @@ fn list_relative_symlinks(root: &Path, sub: &str) -> Vec<String> {
     let mut acc = Vec::new();
     walk(root, &root.join(sub), &mut acc);
     acc
-}
-
-fn surface_binaries(root: &Path, bin_dirs: &[PathBuf]) -> Result<usize> {
-    let bin_dir = root.join("bin");
-    fs::create_dir_all(&bin_dir).context("creating farm bin dir")?;
-    let mut count = 0;
-    for name in BINARY_NAMES {
-        for host_dir in bin_dirs {
-            let host_path = host_dir.join(name);
-            if host_path.exists() {
-                let dst = bin_dir.join(name);
-                symlink(&host_path, &dst)
-                    .with_context(|| format!("symlinking binary {name}"))?;
-                count += 1;
-                break;
-            }
-        }
-    }
-    Ok(count)
 }
 
 #[cfg(test)]
@@ -823,6 +823,32 @@ mod tests {
         );
     }
 
+    /// Denylisted libs (libnvidia-gtk3 et al.) are NVIDIA-prefixed but
+    /// the build-time `mkDriver libsOnly=true` farm doesn't ship them,
+    /// so we intentionally don't either. Verify must NOT flag them as
+    /// coverage gaps.
+    #[test]
+    fn denylisted_libs_not_flagged() {
+        let source = TempDir::new().unwrap();
+        let source_lib = source.path().join("usr/lib/x86_64-linux-gnu");
+        fs::create_dir_all(&source_lib).unwrap();
+        // Distro ships libnvidia-gtk3 (the nvidia-settings GUI helper).
+        // It's NVIDIA-prefixed but explicitly denylisted.
+        touch(&source_lib.join("libnvidia-gtk3.so.595.71.05"));
+        // Control: a real render-path lib we DO cover.
+        touch(&source_lib.join("libcuda.so.595.71.05"));
+
+        let farm = TempDir::new().unwrap();
+        let report = verify_against_source(source.path(), farm.path()).unwrap();
+
+        assert!(
+            report.uncovered_nvidia_libs.is_empty(),
+            "denylisted lib should not appear in uncovered_nvidia_libs: {:?}",
+            report.uncovered_nvidia_libs
+        );
+        assert!(report.is_clean(), "report with denylisted-only extras is clean");
+    }
+
     /// Verify: source contains a NVIDIA-looking lib that LIB_PATTERNS
     /// doesn't know about (e.g. a hypothetical libnvidia-pkcs11). The
     /// verify report should flag it under `uncovered_nvidia_libs`,
@@ -875,8 +901,7 @@ mod tests {
         let host = TempDir::new().unwrap();
         let lib = host.path().join("usr/lib/x86_64-linux-gnu");
         let icd = host.path().join("usr/share/vulkan/icd.d");
-        let bin = host.path().join("usr/bin");
-        for d in [&lib, &icd, &bin] {
+        for d in [&lib, &icd] {
             fs::create_dir_all(d).unwrap();
         }
         touch(&lib.join("libcuda.so.575.57.08"));
@@ -888,6 +913,11 @@ mod tests {
             r#"{"file_format_version":"1.0.0"}"#,
         )
         .unwrap();
+        // Even if host had nvidia-smi at /usr/bin, the farm should NOT
+        // pick it up — the build-time `mkDriver libsOnly=true` farm has
+        // no bin/, so neither do we.
+        let bin = host.path().join("usr/bin");
+        fs::create_dir_all(&bin).unwrap();
         touch(&bin.join("nvidia-smi"));
 
         let farm = TempDir::new().unwrap();
@@ -896,7 +926,6 @@ mod tests {
 
         assert!(result.n_libs >= 2, "n_libs >= 2 ({}: {:?})", result.n_libs, scan);
         assert_eq!(result.n_manifests, 1);
-        assert_eq!(result.n_binaries, 1);
 
         // Spot-check farm layout.
         assert!(farm.path().join("lib/libcuda.so.575.57.08").exists());
@@ -908,12 +937,10 @@ mod tests {
             .unwrap()
             .file_type()
             .is_symlink());
-        assert!(farm
-            .path()
-            .join("bin/nvidia-smi")
-            .symlink_metadata()
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        // bin/ must not exist — see libsOnly comment above.
+        assert!(
+            !farm.path().join("bin/nvidia-smi").exists(),
+            "bin/ should not be populated; nixpkgs mkDriver libsOnly=true ships no binaries"
+        );
     }
 }

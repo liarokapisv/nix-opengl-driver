@@ -13,6 +13,16 @@ Ongoing work that is **deferred** from the current focus (Mesa containers + loca
 
 ## NVIDIA test coverage
 
+- **Use the build-time NVIDIA farm as the canonical reference — NEXT.** Today `LIB_PATTERNS` is hand-curated from observed Ubuntu/Arch/Fedora .debs plus a denylist of UI-helper libs (`libnvidia-gtk3.so` etc.). This is the wrong direction: the nixpkgs `nvidiaPackages.mkDriver { libsOnly = true; }` derivation is **authoritative** — it's what NixOS uses, it must by definition contain every render/compute lib a nixpkgs binary needs, and `libsOnly = true` already excludes the UI helpers. Next pass:
+  1. Build the nixpkgs farm at a stable version (e.g. `nix-opengl-driver build --nvidia-build-time 550.144.03`).
+  2. Extract the lib SONAME set from `<farm>/lib/` (each `patchelf --print-soname`).
+  3. Replace the hand-curated `LIB_PATTERNS` with that SONAME-derived set (or have `verify-host-nvidia --reference <BUILT_FARM>` use it directly without baking patterns into source).
+  4. Extend `verify-host-nvidia` with `--reference <DIR>` so the comparison is host-nvidia farm vs. the built reference, with a *third* report bucket "distro-extra libs" (in source, not in reference) that's informational rather than failing — that's where `libnvidia-gtk3` will land cleanly on Fedora.
+  5. The Ubuntu/Arch/Fedora NVIDIA containers each detect the apt-installed driver version, build a matching reference, and run the three-way comparison.
+
+  Until this lands, `LIB_PATTERNS` + `DENYLIST` is a best-effort approximation. Each commit that touches them should ideally be validated against a freshly-built nixpkgs farm.
+
+
 - **`verify-host-nvidia` subcommand — LANDED.** Point it at a `.deb`-extraction root (from `dpkg-deb -x libnvidia-*.deb <dir>`) via `--source`, optionally `--out` for the assembled comparison farm. The command runs `host_nvidia::assemble_with(HostScan::rebased_under(<dir>))`, then computes two diffs against the source tree:
   1. `missing_in_farm`: libraries the source had that matched our patterns but didn't reach the farm (internal copy/alias bug — should always be empty).
   2. `uncovered_nvidia_libs`: libraries whose basename looks NVIDIA-related (`libnvidia-*`, `libcuda*`, `libGLX_nvidia*`, etc.) but don't match `LIB_PATTERNS` — i.e. new libraries an Ubuntu .deb shipped that need to be added to the pattern set.

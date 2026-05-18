@@ -22,6 +22,7 @@ REPO_ROOT=$(git rev-parse --show-toplevel)
 cd "$REPO_ROOT"
 
 MESA_DISTROS=(ubuntu-24.04 arch fedora)
+NVIDIA_DISTROS=(ubuntu-nvidia arch-nvidia fedora-nvidia)
 APIS=(vulkan egl opengl opencl)
 NVIDIA_VERSION=${NVIDIA_VERSION:-550}
 
@@ -51,21 +52,37 @@ for distro in "${MESA_DISTROS[@]}"; do
 done
 
 # ----- Tier 2: Host-NVIDIA static comparison -----
-echo "==> Building Ubuntu-NVIDIA static-comparison image (NVIDIA_VERSION=$NVIDIA_VERSION)"
-NVIDIA_STATUS=skip
-if docker build -q --build-arg "NVIDIA_VERSION=$NVIDIA_VERSION" \
-   -f tests/e2e/containers/ubuntu-nvidia/Dockerfile \
-   -t gpu-probe-ubuntu-nvidia . ; then
-  echo "==> Running verify-host-nvidia"
-  if docker run --rm gpu-probe-ubuntu-nvidia > "$RESULTS_DIR/nvidia-host/verify.log" 2>&1; then
-    NVIDIA_STATUS=ok
+# Per-distro: build the *-nvidia image and run verify-host-nvidia
+# against its own filesystem. The Ubuntu cell takes NVIDIA_VERSION
+# (driver branch); Arch and Fedora track whatever current is.
+echo "==> Building NVIDIA static-comparison images"
+declare -A NVIDIA_STATUS
+for distro in "${NVIDIA_DISTROS[@]}"; do
+  echo "    - $distro"
+  if [ "$distro" = ubuntu-nvidia ]; then
+    BUILD_ARGS=(--build-arg "NVIDIA_VERSION=$NVIDIA_VERSION")
   else
-    NVIDIA_STATUS=fail
+    BUILD_ARGS=()
   fi
-else
-  echo "    (build failed — check network / apt restricted-repo access)"
-  NVIDIA_STATUS=build-failed
-fi
+  if docker build -q "${BUILD_ARGS[@]}" \
+      -f "tests/e2e/containers/$distro/Dockerfile" \
+      -t "gpu-probe-$distro" . ; then
+    NVIDIA_STATUS["$distro"]=pending
+  else
+    NVIDIA_STATUS["$distro"]=build-failed
+  fi
+done
+
+echo "==> Running verify-host-nvidia in each NVIDIA image"
+for distro in "${NVIDIA_DISTROS[@]}"; do
+  [ "${NVIDIA_STATUS[$distro]}" = "build-failed" ] && continue
+  log="$RESULTS_DIR/nvidia-host/$distro.log"
+  if docker run --rm "gpu-probe-$distro" > "$log" 2>&1; then
+    NVIDIA_STATUS["$distro"]=ok
+  else
+    NVIDIA_STATUS["$distro"]=fail
+  fi
+done
 
 # ----- Summary -----
 echo
@@ -81,16 +98,22 @@ for distro in "${MESA_DISTROS[@]}"; do
 done
 
 echo
-echo "Host-NVIDIA static comparison (driver $NVIDIA_VERSION)"
+echo "Host-NVIDIA static comparison"
 echo "-----------------------------"
-printf "ubuntu-nvidia    %s\n" "$NVIDIA_STATUS"
+for distro in "${NVIDIA_DISTROS[@]}"; do
+  printf "%-16s %s\n" "$distro" "${NVIDIA_STATUS[$distro]}"
+done
 
 # ----- Exit -----
 fail=0
 for k in "${!MESA_STATUS[@]}"; do
   [[ "${MESA_STATUS[$k]}" == "fail" ]] && fail=1
 done
-[[ "$NVIDIA_STATUS" == "fail" || "$NVIDIA_STATUS" == "build-failed" ]] && fail=1
+for k in "${!NVIDIA_STATUS[@]}"; do
+  case "${NVIDIA_STATUS[$k]}" in
+    fail|build-failed) fail=1 ;;
+  esac
+done
 
 if (( fail )); then
   echo
