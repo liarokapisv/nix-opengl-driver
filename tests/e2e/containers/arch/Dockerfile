@@ -11,7 +11,9 @@ RUN sed -i 's/^SigLevel.*/SigLevel = Never/' /etc/pacman.conf \
 # DeterminateSystems installer handles containers without nixbld group / systemd.
 RUN curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix \
     | sh -s -- install linux --init none --no-confirm \
-        --extra-conf "experimental-features = nix-command flakes"
+        --extra-conf "experimental-features = nix-command flakes" \
+        --extra-conf "substituters = https://cache.nixos.org/" \
+        --extra-conf "trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
 
 ENV PATH=/nix/var/nix/profiles/default/bin:$PATH
 
