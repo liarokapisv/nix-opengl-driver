@@ -40,6 +40,23 @@
                 ];
               };
 
+            # nix-opengl-driver shells out to patchelf in --host-nvidia mode
+            # (rewrites RUNPATH on copies of host-installed NVIDIA libs so
+            # transitive NVIDIA→NVIDIA deps resolve within the farm). Wrap
+            # the binary so patchelf is on PATH regardless of the user's
+            # shell. `nix` is NOT wrapped in — the user's chosen nix is the
+            # right one for Mesa / NVIDIA-build-time builds.
+            rust-project.crates.nix-opengl-driver.crane = {
+              args.nativeBuildInputs = [ pkgs.makeWrapper ];
+              # `extraBuildArgs` is layered on top of `args` only for the
+              # final binary derivation, not for the cargo-deps prebuild
+              # (which has no `$out/bin/nix-opengl-driver` to wrap).
+              extraBuildArgs.postFixup = ''
+                wrapProgram $out/bin/nix-opengl-driver \
+                  --prefix PATH : ${pkgs.patchelf}/bin
+              '';
+            };
+
             # gpu-probe links against ocl-icd's libOpenCL at build time and
             # dlopens libvulkan/libEGL at runtime. addDriverRunpath puts
             # /run/opengl-driver/lib at the FRONT of the binary's RUNPATH so
@@ -66,6 +83,7 @@
                 pkgs.nix
                 pkgs.ocl-icd
                 pkgs.pkg-config
+                pkgs.patchelf
               ];
             };
 

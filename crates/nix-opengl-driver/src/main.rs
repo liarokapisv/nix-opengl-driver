@@ -2,18 +2,20 @@ mod build;
 mod cli;
 mod detect;
 mod hash_store;
+mod host_nvidia;
 mod service;
 mod state;
 mod tmpfiles;
 mod utils;
 
+use anyhow::bail;
 use anyhow::Context as _;
 use anyhow::Result;
 use clap::Parser;
 use detect::Driver;
 use log::info;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use utils::pin_store_path;
 
 fn main() -> Result<()> {
@@ -22,8 +24,12 @@ fn main() -> Result<()> {
 
     match cli.cmd {
         cli::Commands::Status => {
-            let d = cli.resolve_driver()?;
-            println!("Detected driver: {:?}", d);
+            if cli.host_nvidia {
+                println!("Detected driver: HostNvidia");
+            } else {
+                let d = cli.resolve_driver()?;
+                println!("Detected driver: {:?}", d);
+            }
             if let Some(s) = state::State::load() {
                 println!("Active driver: {}", s.detected);
                 println!("Active path:   {}", s.active);
@@ -33,9 +39,19 @@ fn main() -> Result<()> {
             }
         }
         cli::Commands::Driver => {
-            println!("{:?}", cli.resolve_driver()?);
+            if cli.host_nvidia {
+                println!("HostNvidia");
+            } else {
+                println!("{:?}", cli.resolve_driver()?);
+            }
         }
         cli::Commands::Code => {
+            if cli.host_nvidia {
+                bail!(
+                    "--host-nvidia does not produce a Nix expression; the farm is \
+                     assembled at runtime from host paths. Use `build` or `sync` instead."
+                );
+            }
             let nix_expr = if let Some(path) = cli.expr_file.as_deref() {
                 fs::read_to_string(path)
                     .with_context(|| format!("reading --expr-file {}", path.display()))?
@@ -57,31 +73,47 @@ fn main() -> Result<()> {
             println!("{}", nix_expr);
         }
         cli::Commands::Build => {
-            let p = if let Some(path) = cli.expr_file.as_deref() {
-                build::build_from_expr_file(path, cli.quiet)?
+            if cli.host_nvidia {
+                let dst = host_farm_path(&cli);
+                let farm = host_nvidia::assemble(&dst)?;
+                print_host_farm_summary(&farm);
+                println!("{}", farm.root.display());
             } else {
-                let d = cli.resolve_driver()?;
-                build::build_farm(&d, cli.quiet)?
-            };
-            println!("{}", p.display());
+                let p = if let Some(path) = cli.expr_file.as_deref() {
+                    build::build_from_expr_file(path, cli.quiet)?
+                } else {
+                    let d = cli.resolve_driver()?;
+                    build::build_farm(&d, cli.quiet)?
+                };
+                println!("{}", p.display());
+            }
         }
         cli::Commands::Sync => {
-            let (d, p) = if let Some(path) = cli.expr_file.as_deref() {
-                // For --expr-file we don't have a Driver to record. Stash the
-                // expression's filename via Driver::Mesa as a placeholder; the
-                // state file just needs *something* for display purposes.
-                let p = build::build_from_expr_file(path, cli.quiet)?;
-                (Driver::Mesa, p)
+            if cli.host_nvidia {
+                let dst = host_farm_path(&cli);
+                let farm = host_nvidia::assemble(&dst)?;
+                state::State::save_with_detected("HostNvidia", &farm.root)
+                    .context("writing state for host-nvidia sync")?;
+                print_host_farm_summary(&farm);
+                println!("Synced host-NVIDIA farm: {}", farm.root.display());
             } else {
-                let d = cli.resolve_driver()?;
-                let p = build::build_farm(&d, cli.quiet)?;
-                (d, p)
-            };
-            info!("Updating GC root");
-            pin_store_path(&p.to_string_lossy(), state::GCROOT_SYMLINK)
-                .context("updating state file gc root")?;
-            state::State::save(&d, &p)?;
-            println!("Synced: {}", p.display());
+                let (d, p) = if let Some(path) = cli.expr_file.as_deref() {
+                    // For --expr-file we don't have a Driver to record. Stash the
+                    // expression's filename via Driver::Mesa as a placeholder; the
+                    // state file just needs *something* for display purposes.
+                    let p = build::build_from_expr_file(path, cli.quiet)?;
+                    (Driver::Mesa, p)
+                } else {
+                    let d = cli.resolve_driver()?;
+                    let p = build::build_farm(&d, cli.quiet)?;
+                    (d, p)
+                };
+                info!("Updating GC root");
+                pin_store_path(&p.to_string_lossy(), state::GCROOT_SYMLINK)
+                    .context("updating state file gc root")?;
+                state::State::save(&d, &p)?;
+                println!("Synced: {}", p.display());
+            }
         }
         cli::Commands::State => {
             // Prefer the primary state file, otherwise the backup
@@ -161,4 +193,30 @@ fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Pick the on-disk location for the assembled host-NVIDIA farm.
+/// `--output-dir` overrides; otherwise we default to the same path the
+/// runtime symlink occupies (`/run/opengl-driver`). For `--host-nvidia`
+/// the farm is materialized directly at that path instead of via a
+/// `/nix/store/...` symlink, because there is no nix-built derivation
+/// to point at.
+fn host_farm_path(cli: &cli::Cli) -> PathBuf {
+    cli.output_dir
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(tmpfiles::DEFAULT_RUN_SYMLINK))
+}
+
+fn print_host_farm_summary(farm: &host_nvidia::HostFarm) {
+    eprintln!(
+        "host-NVIDIA farm: {} libs, {} manifests, {} binaries{}",
+        farm.n_libs,
+        farm.n_manifests,
+        farm.n_binaries,
+        if farm.patchelf_ran {
+            ""
+        } else {
+            " (warning: patchelf unavailable; transitive deps may not resolve)"
+        }
+    );
 }

@@ -25,8 +25,15 @@ impl State {
     }
 
     pub fn save(d: &Driver, active: &Path) -> io::Result<()> {
+        Self::save_with_detected(&d.detected_string(), active)
+    }
+
+    /// Save state for a non-Driver-enum source (e.g. `--host-nvidia`,
+    /// which assembles the farm directly from host paths instead of
+    /// going through the `Driver` → nix-build pipeline).
+    pub fn save_with_detected(detected: &str, active: &Path) -> io::Result<()> {
         let s = State {
-            detected: d.detected_string(),
+            detected: detected.to_string(),
             active: active.display().to_string(),
             last_sync: Utc::now().to_rfc3339(),
         };

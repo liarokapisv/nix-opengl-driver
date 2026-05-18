@@ -37,9 +37,9 @@ pub struct Cli {
 
     /// Assemble the farm from host-bind-mounted NVIDIA artifacts
     /// (nvidia-container-toolkit / CDI runtime mode). Does not build a
-    /// nixpkgs-derived farm.
-    ///
-    /// NOTE: not yet implemented — see TODO.md.
+    /// nixpkgs-derived farm; scans the host's `/usr/lib*` for NVIDIA
+    /// userspace, copies into the farm with patchelf-rewritten RUNPATHs,
+    /// and symlinks ICD/EGL/OpenCL manifests.
     #[arg(long, group = "mode")]
     pub host_nvidia: bool,
 
@@ -82,7 +82,16 @@ impl Cli {
         } else if let Some(ver) = self.nvidia_build_time.as_ref().or(self.force_nvidia.as_ref()) {
             Ok(Driver::Nvidia(ver.clone()))
         } else if self.host_nvidia {
-            bail!("--host-nvidia mode is not yet implemented (see TODO.md)")
+            // --host-nvidia takes a completely different code path
+            // (`host_nvidia::assemble`) and never reaches the
+            // template/nix-build pipeline that consumes a Driver. The
+            // caller in main.rs checks `cli.host_nvidia` and dispatches
+            // before reaching `resolve_driver`; this branch exists to
+            // give a clear error if any future caller forgets to.
+            bail!(
+                "--host-nvidia does not resolve to a Driver; \
+                 dispatch via host_nvidia::assemble in main.rs instead"
+            )
         } else if self.nvidia_host_detector {
             match detect::detect_driver()? {
                 Driver::Nvidia(v) => Ok(Driver::Nvidia(v)),
@@ -245,12 +254,17 @@ mod tests {
     }
 
     #[test]
-    fn resolve_driver_host_nvidia_errors_with_todo_hint() {
+    fn resolve_driver_host_nvidia_routes_through_main() {
+        // --host-nvidia does NOT resolve to a Driver. main.rs checks
+        // `cli.host_nvidia` and dispatches to `host_nvidia::assemble`
+        // before reaching `resolve_driver`. If a future caller forgets
+        // and calls `resolve_driver` anyway, it returns a loud error
+        // pointing at the right place rather than silently misclassifying.
         let cli = parse(&["--host-nvidia", "code"]).unwrap();
-        let err = cli.resolve_driver().expect_err("stub returns error");
+        let err = cli.resolve_driver().expect_err("doesn't resolve to a Driver");
         assert!(
-            err.to_string().contains("not yet implemented"),
-            "expected TODO message, got: {err}"
+            err.to_string().contains("host_nvidia::assemble"),
+            "expected dispatch-hint message, got: {err}"
         );
     }
 }
