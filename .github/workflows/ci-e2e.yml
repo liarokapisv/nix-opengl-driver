@@ -1,0 +1,110 @@
+name: e2e
+# End-to-end test matrix. Three tiers:
+#
+#   Tier 1 (mesa): probe the Mesa farm via gpu-probe across distros×APIs.
+#   Tier 2 (nvidia-pinned): verify host_nvidia::assemble against
+#     .run-laid-out filesystems on each distro × each pinned version.
+#   Tier 3 (nvidia-build-time): diff the nixpkgs mkDriver farm against
+#     NVIDIA's .run upstream at each pinned version.
+#
+# Each matrix cell runs on its own GHA runner (one container per runner
+# keeps the 14GB scratch within reach). 15 parallel jobs total; GHA
+# free-tier's 20-concurrent limit accommodates this.
+#
+# Triggered on PRs, pushes to main, and a weekly schedule (the weekly
+# catches NVIDIA-CDN URL rot — if NVIDIA renames a path on
+# us.download.nvidia.com, we want to find out fast).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 1'   # Monday 06:00 UTC
+
+jobs:
+  # Gate on cargo first — no point burning runner-minutes on Docker
+  # cells if the workspace doesn't even compile.
+  cargo:
+    uses: ./.github/workflows/ci-cargo.yml
+
+  tier1-mesa:
+    needs: cargo
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [ubuntu-24.04, arch, fedora]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Mesa container
+        run: |
+          docker build -q \
+            -f tests/e2e/containers/${{ matrix.distro }}/Dockerfile \
+            -t gpu-probe-${{ matrix.distro }} .
+      - name: Run all 4 probes
+        run: |
+          fail=0
+          for api in vulkan egl opengl opencl; do
+            echo "==== ${{ matrix.distro }} / $api ===="
+            if ! docker run --rm gpu-probe-${{ matrix.distro }} "$api"; then
+              fail=1
+            fi
+          done
+          exit $fail
+
+  tier2-nvidia-pinned:
+    needs: cargo
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        distro:  [ubuntu-nvidia, arch-nvidia, fedora-nvidia]
+        version: ["535.230.02", "550.163.01", "575.64.05"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk for the 5GB NVIDIA container layer
+        # github-hosted ubuntu-latest ships with ~14GB free; clearing
+        # the unused Android/dotnet/CodeQL/etc. caches yields ~10GB
+        # extra headroom which the .run-installer + nix-build need.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache /usr/local/share/boost || true
+          df -h /
+      - name: Build NVIDIA-pinned container
+        run: |
+          docker build -q \
+            --build-arg NVIDIA_VERSION=${{ matrix.version }} \
+            -f tests/e2e/containers/${{ matrix.distro }}/Dockerfile \
+            -t gpu-probe-${{ matrix.distro }}-${{ matrix.version }} .
+      - name: verify-host-nvidia
+        run: docker run --rm gpu-probe-${{ matrix.distro }}-${{ matrix.version }}
+
+  tier3-nvidia-build-time:
+    needs: cargo
+    # This is the heaviest cell — `verify-build-time-nvidia` triggers
+    # a nixpkgs nvidiaPackages.mkDriver build inside the container,
+    # which fetches the NVIDIA driver via nixpkgs's fetcher and
+    # compiles. Allow 30 min before timeout.
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["535.230.02", "550.163.01", "575.64.05"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache /usr/local/share/boost || true
+          df -h /
+      - name: Build build-time-vs-.run container
+        run: |
+          docker build -q \
+            --build-arg NVIDIA_VERSION=${{ matrix.version }} \
+            -f tests/e2e/containers/nvidia-build-time/Dockerfile \
+            -t gpu-probe-nvidia-build-time-${{ matrix.version }} .
+      - name: verify-build-time-nvidia
+        run: docker run --rm gpu-probe-nvidia-build-time-${{ matrix.version }}

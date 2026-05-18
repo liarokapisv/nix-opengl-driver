@@ -10,7 +10,10 @@ use clap::{Parser, Subcommand};
 use probe_result::ProbeResult;
 
 #[derive(Parser)]
-#[command(name = "gpu-probe", about = "Probe GPU loader chains via /run/opengl-driver")]
+#[command(
+    name = "gpu-probe",
+    about = "Probe GPU loader chains via /run/opengl-driver"
+)]
 struct Cli {
     #[command(subcommand)]
     api: Api,
@@ -36,8 +39,8 @@ fn main() {
         Api::Opengl => opengl::probe(),
         Api::Opencl => opencl::probe(),
     };
-    let json =
-        serde_json::to_string(&result).unwrap_or_else(|_| String::from("{\"error\":\"serialize\"}"));
+    let json = serde_json::to_string(&result)
+        .unwrap_or_else(|_| String::from("{\"error\":\"serialize\"}"));
     println!("{json}");
     if matches!(result.status, probe_result::ProbeStatus::Failed) {
         std::process::exit(1);

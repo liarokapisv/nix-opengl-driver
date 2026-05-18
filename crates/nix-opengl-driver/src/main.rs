@@ -198,9 +198,7 @@ fn main() -> Result<()> {
                     .keep(),
             };
             let report = host_nvidia::verify_against_source(&source, &farm_root)
-                .with_context(|| {
-                    format!("verifying against source {}", source.display())
-                })?;
+                .with_context(|| format!("verifying against source {}", source.display()))?;
 
             println!("source: {}", source.display());
             println!("farm:   {}", farm_root.display());

@@ -171,7 +171,10 @@ error: 1 dependencies of derivation '/nix/store/d15fr4ik98n677hri556aqwkds0cz6sb
     #[test]
     fn mesa_template_renders_with_core_packages() {
         let out = render_nix_expr(&Driver::Mesa, None).expect("renders");
-        assert!(out.contains("mesa"), "Mesa render is missing `mesa`:\n{out}");
+        assert!(
+            out.contains("mesa"),
+            "Mesa render is missing `mesa`:\n{out}"
+        );
         assert!(
             out.contains("vulkan-loader"),
             "Mesa render is missing vulkan-loader:\n{out}"

@@ -62,10 +62,7 @@ pub fn probe() -> ProbeResult {
     };
 
     if let Err(e) = egl.make_current(display, None, None, Some(context)) {
-        return ProbeResult::failed(
-            "opengl",
-            format!("eglMakeCurrent(surfaceless) failed: {e}"),
-        );
+        return ProbeResult::failed("opengl", format!("eglMakeCurrent(surfaceless) failed: {e}"));
     }
 
     gl::load_with(|s| match egl.get_proc_address(s) {

@@ -1,0 +1,41 @@
+name: cargo
+# Reusable workflow: fmt + clippy + build + workspace tests via the
+# project's nix dev shell. Called from ci-e2e.yml as the gate before
+# the heavier Docker matrix runs. Not triggered on push/PR directly —
+# ci-e2e.yml's own push/PR trigger covers that path so cargo runs
+# exactly once per event.
+
+on:
+  workflow_call:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  cargo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            substituters = https://cache.nixos.org/
+            extra-substituters =
+            trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+            extra-trusted-public-keys =
+
+      # Pre-warm the dev shell so individual cargo invocations don't
+      # each re-fetch nixpkgs paths from cache.nixos.org.
+      - name: Warm nix dev shell
+        run: nix develop -c true
+
+      - name: cargo fmt --check
+        run: nix develop -c cargo fmt --all -- --check
+
+      - name: cargo clippy (workspace, -D warnings)
+        run: nix develop -c cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: cargo test --workspace
+        run: nix develop -c cargo test --workspace --locked

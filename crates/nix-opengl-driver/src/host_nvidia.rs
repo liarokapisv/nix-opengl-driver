@@ -40,7 +40,7 @@ const DEFAULT_LIB_DIRS: &[&str] = &[
     "/usr/lib64",                // Fedora / RHEL / openSUSE
     "/lib/x86_64-linux-gnu",
     "/lib64",
-    "/usr/lib",                  // Arch and minimal layouts
+    "/usr/lib", // Arch and minimal layouts
 ];
 
 /// Search roots for ICD/loader manifests. Tested in order; the first
@@ -120,7 +120,7 @@ const LIB_PATTERNS: &[&str] = &[
     "libnvidia-egl-wayland.so",
     "libnvidia-egl-wayland2.so",
     "libnvidia-egl-gbm.so",
-    "libnvidia-egl-xcb.so", // EGL+XCB shim, ships with 575+
+    "libnvidia-egl-xcb.so",  // EGL+XCB shim, ships with 575+
     "libnvidia-egl-xlib.so", // EGL+Xlib shim, ships with 575+
     // Compute / JIT
     "libnvidia-cfg.so",
@@ -355,7 +355,7 @@ fn discover_and_copy_libs(
         if !dir_path.is_dir() {
             continue;
         }
-        let entries = match fs::read_dir(&dir_path) {
+        let entries = match fs::read_dir(dir_path) {
             Ok(e) => e,
             Err(_) => continue,
         };
@@ -414,10 +414,7 @@ fn discover_and_copy_libs(
             .with_context(|| format!("creating alias {alias_name} -> {real_name}"))?;
     }
 
-    Ok(copied
-        .into_values()
-        .map(|n| farm_lib_dir.join(n))
-        .collect())
+    Ok(copied.into_values().map(|n| farm_lib_dir.join(n)).collect())
 }
 
 fn patchelf_available() -> bool {
@@ -494,11 +491,14 @@ fn surface_manifests(root: &Path, fs_roots: &[PathBuf]) -> Result<usize> {
         };
         let dst = root.join(spec.farm);
         if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("creating {}", parent.display()))?;
+            fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
         }
         symlink(&host_path, &dst).with_context(|| {
-            format!("symlinking manifest {} -> {}", dst.display(), host_path.display())
+            format!(
+                "symlinking manifest {} -> {}",
+                dst.display(),
+                host_path.display()
+            )
         })?;
         count += 1;
     }
@@ -933,12 +933,8 @@ mod tests {
         rel_symlink(&host_lib.join("libcuda.so"), "libcuda.so.1");
 
         let farm_lib = TempDir::new().unwrap();
-        let copied = discover_and_copy_libs(
-            &[host_lib.clone()],
-            &["libcuda.so"],
-            farm_lib.path(),
-        )
-        .unwrap();
+        let copied =
+            discover_and_copy_libs(&[host_lib.clone()], &["libcuda.so"], farm_lib.path()).unwrap();
 
         // Real file copied exactly once.
         assert_eq!(copied.len(), 1, "real file copied exactly once: {copied:?}");
@@ -949,11 +945,19 @@ mod tests {
         let alias_v1 = farm_lib.path().join("libcuda.so.1");
         let alias_bare = farm_lib.path().join("libcuda.so");
         assert!(
-            alias_v1.symlink_metadata().unwrap().file_type().is_symlink(),
+            alias_v1
+                .symlink_metadata()
+                .unwrap()
+                .file_type()
+                .is_symlink(),
             "alias libcuda.so.1 should be a symlink"
         );
         assert!(
-            alias_bare.symlink_metadata().unwrap().file_type().is_symlink(),
+            alias_bare
+                .symlink_metadata()
+                .unwrap()
+                .file_type()
+                .is_symlink(),
             "alias libcuda.so should be a symlink"
         );
         assert_eq!(
@@ -972,12 +976,8 @@ mod tests {
         touch(&host_lib.join("libcuda.so.575.57.08"));
 
         let farm_lib = TempDir::new().unwrap();
-        let copied = discover_and_copy_libs(
-            &[host_lib.clone()],
-            LIB_PATTERNS,
-            farm_lib.path(),
-        )
-        .unwrap();
+        let copied =
+            discover_and_copy_libs(&[host_lib.clone()], LIB_PATTERNS, farm_lib.path()).unwrap();
 
         let names: Vec<_> = copied
             .iter()
@@ -1005,8 +1005,14 @@ mod tests {
         let n = surface_manifests(farm.path(), &[host.path().to_path_buf()]).unwrap();
         assert_eq!(n, 1);
 
-        let surfaced = farm.path().join("share/vulkan/icd.d/nvidia_icd.x86_64.json");
-        assert!(surfaced.symlink_metadata().unwrap().file_type().is_symlink());
+        let surfaced = farm
+            .path()
+            .join("share/vulkan/icd.d/nvidia_icd.x86_64.json");
+        assert!(surfaced
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink());
         assert_eq!(
             fs::read_link(&surfaced).unwrap(),
             icd_dir.join("nvidia_icd.x86_64.json")
@@ -1036,7 +1042,10 @@ mod tests {
             "denylisted lib should not appear in uncovered_nvidia_libs: {:?}",
             report.uncovered_nvidia_libs
         );
-        assert!(report.is_clean(), "report with denylisted-only extras is clean");
+        assert!(
+            report.is_clean(),
+            "report with denylisted-only extras is clean"
+        );
     }
 
     /// Verify: source contains a NVIDIA-looking lib that LIB_PATTERNS
@@ -1078,7 +1087,10 @@ mod tests {
             .uncovered_nvidia_libs
             .iter()
             .any(|l| l.starts_with("libc.")));
-        assert!(!report.is_clean(), "report with uncovered libs is_clean=false");
+        assert!(
+            !report.is_clean(),
+            "report with uncovered libs is_clean=false"
+        );
     }
 
     /// End-to-end assembly against a synthetic `.deb`-style root.
@@ -1114,7 +1126,12 @@ mod tests {
         let scan = HostScan::rebased_under(host.path());
         let result = assemble_with(farm.path(), &scan).unwrap();
 
-        assert!(result.n_libs >= 2, "n_libs >= 2 ({}: {:?})", result.n_libs, scan);
+        assert!(
+            result.n_libs >= 2,
+            "n_libs >= 2 ({}: {:?})",
+            result.n_libs,
+            scan
+        );
         assert_eq!(result.n_manifests, 1);
 
         // Spot-check farm layout.

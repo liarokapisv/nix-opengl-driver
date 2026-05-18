@@ -48,7 +48,12 @@ pub struct Cli {
     pub force_mesa: bool,
 
     /// Deprecated alias for `--nvidia-build-time`. Hidden from help.
-    #[arg(long = "force-nvidia", value_name = "VERSION", group = "mode", hide = true)]
+    #[arg(
+        long = "force-nvidia",
+        value_name = "VERSION",
+        group = "mode",
+        hide = true
+    )]
     pub force_nvidia: Option<String>,
 
     /// Override the default `/run/opengl-driver` target path. Affects
@@ -79,7 +84,11 @@ impl Cli {
     pub fn resolve_driver(&self) -> Result<Driver> {
         if self.mesa || self.force_mesa {
             Ok(Driver::Mesa)
-        } else if let Some(ver) = self.nvidia_build_time.as_ref().or(self.force_nvidia.as_ref()) {
+        } else if let Some(ver) = self
+            .nvidia_build_time
+            .as_ref()
+            .or(self.force_nvidia.as_ref())
+        {
             Ok(Driver::Nvidia(ver.clone()))
         } else if self.host_nvidia {
             // --host-nvidia takes a completely different code path
@@ -227,7 +236,10 @@ mod tests {
     #[test]
     fn parses_output_dir() {
         let cli = parse(&["--output-dir", "/tmp/farm", "tmpfiles"]).expect("parses");
-        assert_eq!(cli.output_dir.as_deref().map(|p| p.to_str().unwrap()), Some("/tmp/farm"));
+        assert_eq!(
+            cli.output_dir.as_deref().map(|p| p.to_str().unwrap()),
+            Some("/tmp/farm")
+        );
     }
 
     #[test]
@@ -298,7 +310,9 @@ mod tests {
         // and calls `resolve_driver` anyway, it returns a loud error
         // pointing at the right place rather than silently misclassifying.
         let cli = parse(&["--host-nvidia", "code"]).unwrap();
-        let err = cli.resolve_driver().expect_err("doesn't resolve to a Driver");
+        let err = cli
+            .resolve_driver()
+            .expect_err("doesn't resolve to a Driver");
         assert!(
             err.to_string().contains("host_nvidia::assemble"),
             "expected dispatch-hint message, got: {err}"
