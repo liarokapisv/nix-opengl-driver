@@ -4,14 +4,11 @@ Ongoing work that is **deferred** from the current focus (Mesa containers + loca
 
 ## Tool enhancements
 
-- **Add explicit driver-mode flags to the CLI.** Today the `build` subcommand auto-detects via `detect.rs` (Mesa if no `/proc/driver/nvidia/version`, otherwise NVIDIA). Add:
-  - `--mesa` — force Mesa farm regardless of host detection.
-  - `--nvidia-build-time` — render the NVIDIA farm using a pinned nixpkgs `nvidiaPackages.mkDriver` version (no host-detection step).
-  - `--nvidia-host-detector` — default NVIDIA path: detect host version via `/proc/driver/nvidia/version`, resolve hash, build.
-  - `--host-nvidia` — **runtime mode**: do not build a nixpkgs-derived farm. Instead, take the list of artifacts that nvidia-container-toolkit/CDI is bind-mounting into the container and assemble the symlinkfarm from those, possibly running `patchelf --set-rpath` over them (nix-gl-host does this; verify whether it's still needed against current nixpkgs RUNPATHs).
-  - `--output-dir <path>` — override the default `/run/opengl-driver` target. Required for in-container testing where multiple farm variants need to coexist.
-- **Template placeholders for CUDA discovery.** Support `{CUDA_URL}`, `{CUDA_HASH}`, `{CUDA_VERSION}` substitution in generated Nix expressions; the builder fills them in after version detection and `nix-prefetch`.
-- **Allow user-provided expression override.** A `--expr-file <path>` flag that bypasses the generator entirely and feeds the file straight to `nix build`. The auto-generated expression remains available via the existing `code` subcommand.
+- **Driver-mode flags — LANDED.** `--mesa`, `--nvidia-build-time <VERSION>`, `--nvidia-host-detector`, `--host-nvidia` are in a mutually-exclusive group. Old `--force-mesa` / `--force-nvidia` kept as hidden aliases. Tests in `crates/nix-opengl-driver/src/cli.rs::tests`.
+- **`--output-dir <PATH>` — LANDED.** Overrides the default `/run/opengl-driver` target in the tmpfiles rule. Threads through `tmpfiles::print_rule` / `tmpfiles::install_rule`.
+- **`--expr-file <PATH>` — LANDED.** Bypasses the template generator and `nix-build`s the supplied expression. Used by `code`, `build`, `sync`. See `build::build_from_expr_file`.
+- **`--host-nvidia` implementation — DEFERRED.** Flag is parsed but `resolve_driver` returns a "not yet implemented" error. The actual runtime farm assembly (consume nvidia-container-toolkit/CDI bind-mount paths, possibly `patchelf --set-rpath` per nix-gl-host) is the next concrete step. Verify whether patchelf is still needed against current nixpkgs RUNPATHs.
+- **Template placeholders for CUDA discovery — DEFERRED.** Support `{CUDA_URL}`, `{CUDA_HASH}`, `{CUDA_VERSION}` substitution in generated Nix expressions; the builder fills them in after version detection and `nix-prefetch`. Needs a CUDA-version detector first (e.g. `nvidia-smi --query-gpu=cuda_version --format=csv`).
 
 ## NVIDIA test coverage (deferred until tool flags above land)
 

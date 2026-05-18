@@ -1,11 +1,15 @@
+use crate::detect::{self, Driver};
+use anyhow::{bail, Result};
 use clap::{ArgGroup, Parser, Subcommand};
+use std::path::PathBuf;
 
 /// Manage the Nix-based OpenGL driver symlink farm
-#[derive(Parser)]
+#[derive(Parser, Debug)]
 #[command(author, version, about)]
 #[command(group(
-    ArgGroup::new("force")
-        .args(&["force_nvidia", "force_mesa"])
+    ArgGroup::new("mode")
+        .args(&["mesa", "nvidia_build_time", "nvidia_host_detector", "host_nvidia",
+                "force_mesa", "force_nvidia"])
         .multiple(false)
 ))]
 pub struct Cli {
@@ -14,13 +18,49 @@ pub struct Cli {
     #[arg(long)]
     pub quiet: bool,
 
-    /// Force using the Mesa software stack
-    #[arg(long, group = "force")]
+    /// Force the Mesa software stack regardless of host detection.
+    #[arg(long, group = "mode")]
+    pub mesa: bool,
+
+    /// Force NVIDIA with the given pinned nixpkgs driver version
+    /// (skips host detection; uses `nvidiaPackages.mkDriver`).
+    #[arg(long, value_name = "VERSION", group = "mode")]
+    pub nvidia_build_time: Option<String>,
+
+    /// Use the host detector: read /proc/driver/nvidia/version, build a
+    /// nixpkgs NVIDIA farm pinned to that version. Errors if NVIDIA is
+    /// not present on the host. This is the same as the default auto-detect
+    /// path on an NVIDIA host, but the explicit flag fails loudly on Mesa
+    /// hosts instead of silently falling back.
+    #[arg(long, group = "mode")]
+    pub nvidia_host_detector: bool,
+
+    /// Assemble the farm from host-bind-mounted NVIDIA artifacts
+    /// (nvidia-container-toolkit / CDI runtime mode). Does not build a
+    /// nixpkgs-derived farm.
+    ///
+    /// NOTE: not yet implemented — see TODO.md.
+    #[arg(long, group = "mode")]
+    pub host_nvidia: bool,
+
+    /// Deprecated alias for `--mesa`. Hidden from help.
+    #[arg(long = "force-mesa", group = "mode", hide = true)]
     pub force_mesa: bool,
 
-    /// Force using NVIDIA with exactly this version
-    #[arg(long, value_name = "VERSION", group = "force")]
+    /// Deprecated alias for `--nvidia-build-time`. Hidden from help.
+    #[arg(long = "force-nvidia", value_name = "VERSION", group = "mode", hide = true)]
     pub force_nvidia: Option<String>,
+
+    /// Override the default `/run/opengl-driver` target path. Affects
+    /// the tmpfiles rule that creates the runtime symlink.
+    #[arg(long, value_name = "PATH")]
+    pub output_dir: Option<PathBuf>,
+
+    /// Bypass the built-in template generator and feed the supplied Nix
+    /// expression file straight to `nix build`. The `code` subcommand
+    /// will print the file contents verbatim.
+    #[arg(long, value_name = "PATH")]
+    pub expr_file: Option<PathBuf>,
 
     /// Resolve real NVIDIA hashes for `code` output (build/sync
     /// always resolve regardless of this flag)
@@ -31,7 +71,32 @@ pub struct Cli {
     pub cmd: Commands,
 }
 
-#[derive(Subcommand)]
+impl Cli {
+    /// Resolve the user's flag combination into a concrete `Driver`.
+    ///
+    /// Driver-mode flags are mutually exclusive (enforced by clap). When
+    /// none are set, falls back to auto-detection via `/proc/driver/nvidia/version`.
+    pub fn resolve_driver(&self) -> Result<Driver> {
+        if self.mesa || self.force_mesa {
+            Ok(Driver::Mesa)
+        } else if let Some(ver) = self.nvidia_build_time.as_ref().or(self.force_nvidia.as_ref()) {
+            Ok(Driver::Nvidia(ver.clone()))
+        } else if self.host_nvidia {
+            bail!("--host-nvidia mode is not yet implemented (see TODO.md)")
+        } else if self.nvidia_host_detector {
+            match detect::detect_driver()? {
+                Driver::Nvidia(v) => Ok(Driver::Nvidia(v)),
+                Driver::Mesa => bail!(
+                    "--nvidia-host-detector specified but /proc/driver/nvidia/version is absent"
+                ),
+            }
+        } else {
+            detect::detect_driver()
+        }
+    }
+}
+
+#[derive(Subcommand, Debug)]
 #[non_exhaustive]
 pub enum Commands {
     /// Show detected vs active driver and last sync info
@@ -78,4 +143,114 @@ pub enum Commands {
 
     /// Dump the persisted NVIDIA version→hash map
     HashStore,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(argv: &[&str]) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(std::iter::once(&"nix-opengl-driver").chain(argv).copied())
+    }
+
+    #[test]
+    fn parses_mesa_flag() {
+        let cli = parse(&["--mesa", "code"]).expect("parses");
+        assert!(cli.mesa);
+        assert!(cli.nvidia_build_time.is_none());
+    }
+
+    #[test]
+    fn parses_nvidia_build_time_with_version() {
+        let cli = parse(&["--nvidia-build-time", "570.86.16", "code"]).expect("parses");
+        assert_eq!(cli.nvidia_build_time.as_deref(), Some("570.86.16"));
+    }
+
+    #[test]
+    fn parses_nvidia_host_detector_flag() {
+        let cli = parse(&["--nvidia-host-detector", "code"]).expect("parses");
+        assert!(cli.nvidia_host_detector);
+    }
+
+    #[test]
+    fn parses_host_nvidia_flag() {
+        let cli = parse(&["--host-nvidia", "code"]).expect("parses");
+        assert!(cli.host_nvidia);
+    }
+
+    #[test]
+    fn parses_output_dir() {
+        let cli = parse(&["--output-dir", "/tmp/farm", "tmpfiles"]).expect("parses");
+        assert_eq!(cli.output_dir.as_deref().map(|p| p.to_str().unwrap()), Some("/tmp/farm"));
+    }
+
+    #[test]
+    fn parses_expr_file() {
+        let cli = parse(&["--expr-file", "/tmp/expr.nix", "code"]).expect("parses");
+        assert_eq!(
+            cli.expr_file.as_deref().map(|p| p.to_str().unwrap()),
+            Some("/tmp/expr.nix")
+        );
+    }
+
+    #[test]
+    fn deprecated_force_mesa_still_accepted() {
+        let cli = parse(&["--force-mesa", "code"]).expect("parses");
+        assert!(cli.force_mesa);
+        assert!(matches!(cli.resolve_driver().unwrap(), Driver::Mesa));
+    }
+
+    #[test]
+    fn deprecated_force_nvidia_still_accepted() {
+        let cli = parse(&["--force-nvidia", "550.x", "code"]).expect("parses");
+        assert_eq!(cli.force_nvidia.as_deref(), Some("550.x"));
+        match cli.resolve_driver().unwrap() {
+            Driver::Nvidia(v) => assert_eq!(v, "550.x"),
+            Driver::Mesa => panic!("expected NVIDIA driver"),
+        }
+    }
+
+    #[test]
+    fn mutual_exclusion_mesa_vs_nvidia_build_time() {
+        let err =
+            parse(&["--mesa", "--nvidia-build-time", "550.x", "code"]).expect_err("clap rejects");
+        // clap's error doesn't have a stable enum we can match against in this
+        // version cleanly — assert by message fragment.
+        let msg = err.to_string();
+        assert!(
+            msg.contains("cannot be used with") || msg.contains("the argument"),
+            "unexpected clap error: {msg}"
+        );
+    }
+
+    #[test]
+    fn mutual_exclusion_old_and_new_flags() {
+        let err = parse(&["--mesa", "--force-nvidia", "550.x", "code"]).expect_err("clap rejects");
+        let _ = err; // clap message phrasing varies; success here is just "did not parse".
+    }
+
+    #[test]
+    fn resolve_driver_mesa() {
+        let cli = parse(&["--mesa", "code"]).unwrap();
+        assert!(matches!(cli.resolve_driver().unwrap(), Driver::Mesa));
+    }
+
+    #[test]
+    fn resolve_driver_nvidia_build_time() {
+        let cli = parse(&["--nvidia-build-time", "560.35.03", "code"]).unwrap();
+        match cli.resolve_driver().unwrap() {
+            Driver::Nvidia(v) => assert_eq!(v, "560.35.03"),
+            Driver::Mesa => panic!("expected NVIDIA"),
+        }
+    }
+
+    #[test]
+    fn resolve_driver_host_nvidia_errors_with_todo_hint() {
+        let cli = parse(&["--host-nvidia", "code"]).unwrap();
+        let err = cli.resolve_driver().expect_err("stub returns error");
+        assert!(
+            err.to_string().contains("not yet implemented"),
+            "expected TODO message, got: {err}"
+        );
+    }
 }

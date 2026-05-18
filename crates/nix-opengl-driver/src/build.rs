@@ -129,6 +129,24 @@ pub fn build_farm(driver: &Driver, quiet: bool) -> Result<PathBuf> {
     fs::canonicalize(dir.join("result")).context("resolving result")
 }
 
+/// Build a farm from a user-supplied Nix expression file. Skips the template
+/// generator and the NVIDIA hash resolver — the caller is responsible for
+/// supplying a self-contained expression.
+pub fn build_from_expr_file(expr_path: &Path, quiet: bool) -> Result<PathBuf> {
+    let tmp = TempDir::new().context("creating tempdir")?;
+    let dir = tmp.path();
+
+    let expr = fs::read_to_string(expr_path)
+        .with_context(|| format!("reading --expr-file {}", expr_path.display()))?;
+    fs::write(dir.join("default.nix"), expr).context("writing default.nix to tempdir")?;
+
+    let (status, stderr) = run_nix(dir, quiet)?;
+    if !status.success() {
+        bail!("`nix build` from {} failed:\n{stderr}", expr_path.display());
+    }
+    fs::canonicalize(dir.join("result")).context("resolving result")
+}
+
 #[cfg(test)]
 mod tests {
     // Note this useful idiom: importing names from outer (for mod tests) scope.
@@ -147,6 +165,63 @@ error: 1 dependencies of derivation '/nix/store/d15fr4ik98n677hri556aqwkds0cz6sb
         assert_eq!(
             extract_hash(OUTPUT).as_deref(),
             Some("sha256-LUPmTFgb5e9VTemIixqpADfvbUX1QoTT2dztwI3E3CY=")
+        );
+    }
+
+    #[test]
+    fn mesa_template_renders_with_core_packages() {
+        let out = render_nix_expr(&Driver::Mesa, None).expect("renders");
+        assert!(out.contains("mesa"), "Mesa render is missing `mesa`:\n{out}");
+        assert!(
+            out.contains("vulkan-loader"),
+            "Mesa render is missing vulkan-loader:\n{out}"
+        );
+        assert!(
+            out.contains("libglvnd"),
+            "Mesa render is missing libglvnd:\n{out}"
+        );
+        assert!(
+            out.contains("ocl-icd"),
+            "Mesa render is missing ocl-icd (libOpenCL.so.1 provider):\n{out}"
+        );
+        assert!(
+            !out.contains("nvidiaPackages.mkDriver"),
+            "Mesa render should not include NVIDIA driver block:\n{out}"
+        );
+    }
+
+    #[test]
+    fn nvidia_build_time_template_substitutes_version_and_hash() {
+        let driver = Driver::Nvidia("570.86.16".into());
+        let out = render_nix_expr(&driver, Some("sha256-deadbeef")).expect("renders");
+        assert!(
+            out.contains("570.86.16"),
+            "NVIDIA render missing version:\n{out}"
+        );
+        assert!(
+            out.contains("sha256-deadbeef"),
+            "NVIDIA render missing supplied hash:\n{out}"
+        );
+        assert!(
+            out.contains("nvidiaPackages.mkDriver"),
+            "NVIDIA render missing mkDriver call:\n{out}"
+        );
+        assert!(
+            out.contains("libsOnly = true"),
+            "NVIDIA render should request libsOnly:\n{out}"
+        );
+    }
+
+    #[test]
+    fn nvidia_render_without_hash_leaves_placeholder_empty() {
+        let driver = Driver::Nvidia("550.142".into());
+        let out = render_nix_expr(&driver, None).expect("renders");
+        assert!(out.contains("550.142"));
+        // Hash placeholder rendered as an empty quoted string when caller didn't
+        // resolve — this is the path used by `code` without --resolve-hashes.
+        assert!(
+            out.contains("sha256_64bit = \"\""),
+            "NVIDIA render should leave sha256_64bit empty when no hash supplied:\n{out}"
         );
     }
 }

@@ -22,7 +22,7 @@ fn main() -> Result<()> {
 
     match cli.cmd {
         cli::Commands::Status => {
-            let d = pick_driver(&cli)?;
+            let d = cli.resolve_driver()?;
             println!("Detected driver: {:?}", d);
             if let Some(s) = state::State::load() {
                 println!("Active driver: {}", s.detected);
@@ -33,37 +33,50 @@ fn main() -> Result<()> {
             }
         }
         cli::Commands::Driver => {
-            println!("{:?}", pick_driver(&cli)?);
+            println!("{:?}", cli.resolve_driver()?);
         }
         cli::Commands::Code => {
-            let d = pick_driver(&cli)?;
-            let nix_expr = if cli.resolve_hashes {
-                match &d {
-                    Driver::Nvidia(_) => {
-                        // two‐phase resolve
-                        let sha = build::resolve_hash(&d, cli.quiet)
-                            .context("resolving NVIDIA hash for --resolve-hashes")?;
-                        build::render_nix_expr(&d, Some(&sha))?
-                    }
-                    _ => {
-                        // nothing to resolve
-                        build::render_nix_expr(&d, None)?
-                    }
-                }
+            let nix_expr = if let Some(path) = cli.expr_file.as_deref() {
+                fs::read_to_string(path)
+                    .with_context(|| format!("reading --expr-file {}", path.display()))?
             } else {
-                // placeholders only
-                build::render_nix_expr(&d, None)?
+                let d = cli.resolve_driver()?;
+                if cli.resolve_hashes {
+                    match &d {
+                        Driver::Nvidia(_) => {
+                            let sha = build::resolve_hash(&d, cli.quiet)
+                                .context("resolving NVIDIA hash for --resolve-hashes")?;
+                            build::render_nix_expr(&d, Some(&sha))?
+                        }
+                        _ => build::render_nix_expr(&d, None)?,
+                    }
+                } else {
+                    build::render_nix_expr(&d, None)?
+                }
             };
             println!("{}", nix_expr);
         }
         cli::Commands::Build => {
-            let d = pick_driver(&cli)?;
-            let p = build::build_farm(&d, cli.quiet)?;
+            let p = if let Some(path) = cli.expr_file.as_deref() {
+                build::build_from_expr_file(path, cli.quiet)?
+            } else {
+                let d = cli.resolve_driver()?;
+                build::build_farm(&d, cli.quiet)?
+            };
             println!("{}", p.display());
         }
         cli::Commands::Sync => {
-            let d = pick_driver(&cli)?;
-            let p = build::build_farm(&d, cli.quiet)?;
+            let (d, p) = if let Some(path) = cli.expr_file.as_deref() {
+                // For --expr-file we don't have a Driver to record. Stash the
+                // expression's filename via Driver::Mesa as a placeholder; the
+                // state file just needs *something* for display purposes.
+                let p = build::build_from_expr_file(path, cli.quiet)?;
+                (Driver::Mesa, p)
+            } else {
+                let d = cli.resolve_driver()?;
+                let p = build::build_farm(&d, cli.quiet)?;
+                (d, p)
+            };
             info!("Updating GC root");
             pin_store_path(&p.to_string_lossy(), state::GCROOT_SYMLINK)
                 .context("updating state file gc root")?;
@@ -93,11 +106,16 @@ fn main() -> Result<()> {
             println!("{}", data);
         }
         cli::Commands::Tmpfiles => {
-            tmpfiles::print_rule();
+            tmpfiles::print_rule(cli.output_dir.as_deref());
         }
         cli::Commands::TmpfilesInstall => {
-            tmpfiles::install_rule()?;
-            println!("Installed tmpfiles.d rule and populated /run/opengl-driver");
+            tmpfiles::install_rule(cli.output_dir.as_deref())?;
+            let target = cli
+                .output_dir
+                .as_deref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| tmpfiles::DEFAULT_RUN_SYMLINK.into());
+            println!("Installed tmpfiles.d rule and populated {target}");
         }
         cli::Commands::TmpfilesUninstall => {
             tmpfiles::uninstall_rule().context("uninstalling tmpfiles rule")?;
@@ -111,9 +129,10 @@ fn main() -> Result<()> {
             service::uninstall_service().context("uninstalling systemd service")?;
         }
         cli::Commands::Install => {
-            tmpfiles::install_rule().context("installing tmpfiles rule")?;
+            tmpfiles::install_rule(cli.output_dir.as_deref())
+                .context("installing tmpfiles rule")?;
             service::install_service(cli.quiet).context("installing systemd service")?;
-            println!("Installed tmpfiles.d rule, service file and populated /run/opengl-driver");
+            println!("Installed tmpfiles.d rule, service file and populated runtime symlink");
         }
         cli::Commands::Uninstall => {
             use std::io::ErrorKind;
@@ -142,14 +161,4 @@ fn main() -> Result<()> {
     }
 
     Ok(())
-}
-
-fn pick_driver(cli: &cli::Cli) -> Result<Driver, anyhow::Error> {
-    if let Some(ver) = &cli.force_nvidia {
-        Ok(Driver::Nvidia(ver.clone()))
-    } else if cli.force_mesa {
-        Ok(Driver::Mesa)
-    } else {
-        detect::detect_driver()
-    }
 }
