@@ -1,25 +1,17 @@
-# Static-comparison container: Fedora with NVIDIA userspace installed
-# from RPMFusion (the third-party repo that hosts the NVIDIA driver
-# packages; Fedora's own repos don't carry it for licensing reasons).
-# Drives `verify-host-nvidia` against the resulting filesystem.
-#
-# Like the Arch container, this uses whatever the current driver is —
-# we're testing that RPMFusion's lib layout doesn't trip up our scanner,
-# not pinning a specific version. The packages we install carry only
-# the userspace; the akmod / kernel module ones are explicitly excluded
-# to avoid DKMS triggers.
+# Static-comparison container: Fedora + an NVIDIA driver version from
+# NVIDIA's official .run installer. No RPMFusion involved — see
+# ubuntu-nvidia/Dockerfile for why. Fedora's lib path is /usr/lib64.
 FROM fedora:latest
 
-# Enable RPMFusion (free + nonfree) for NVIDIA packages.
-RUN dnf install -y \
-    "https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" \
-    "https://download1.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(rpm -E %fedora).noarch.rpm" \
- && dnf install -y --setopt=install_weak_deps=False \
-    curl ca-certificates xz sudo git \
-    xorg-x11-drv-nvidia-libs \
-    xorg-x11-drv-nvidia-cuda-libs \
-    xorg-x11-drv-nvidia-cuda \
+ARG NVIDIA_VERSION=575.64.05
+
+RUN dnf install -y --setopt=install_weak_deps=False \
+    curl ca-certificates xz sudo git patchelf \
  && dnf clean all
+
+COPY tests/e2e/containers/_lib/install-nvidia-run.sh /usr/local/bin/install-nvidia-run.sh
+RUN NVIDIA_VERSION=${NVIDIA_VERSION} TARGET_LIB_DIR=/usr/lib64 \
+    /usr/local/bin/install-nvidia-run.sh
 
 RUN curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix \
     | sh -s -- install linux --init none --no-confirm \

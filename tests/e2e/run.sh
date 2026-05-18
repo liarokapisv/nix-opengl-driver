@@ -6,13 +6,19 @@
 #      each of Vulkan / EGL / OpenGL / OpenCL. Writes per-cell JSON to
 #      tests/e2e/results/mesa/<distro>/<api>.json.
 #
-#   2. Host-NVIDIA static comparison: builds an Ubuntu image that installs
-#      NVIDIA's headless userspace (libnvidia-*) via apt and runs
-#      `nix-opengl-driver verify-host-nvidia --source /` against its own
-#      filesystem. The test passes if every NVIDIA library Ubuntu shipped
-#      is covered by host_nvidia::LIB_PATTERNS AND reached the assembled
-#      farm — i.e. no `uncovered_nvidia_libs` and no `missing_in_farm`.
-#      No GPU is required; this is a static path/file comparison.
+#   2. Pinned-version host-NVIDIA static comparison: for each
+#      (distro, NVIDIA driver version) cell, builds an image that lays
+#      out the exact NVIDIA .run-installer bytes at the distro's
+#      canonical lib paths, then runs `nix-opengl-driver
+#      verify-host-nvidia --source /` against its own filesystem. The
+#      test passes if every NVIDIA library NVIDIA ships at that version
+#      is covered by host_nvidia::LIB_PATTERNS AND reached the
+#      assembled farm. No GPU required.
+#
+#      The .run installer (not distro packaging) is used so the SAME
+#      exact NVIDIA version can be tested on all three distros — distro
+#      archives can't deliver that (RPMFusion pins one branch per
+#      Fedora release; Ubuntu/Arch cadences differ).
 #
 # Exit non-zero if any cell failed.
 
@@ -22,9 +28,12 @@ REPO_ROOT=$(git rev-parse --show-toplevel)
 cd "$REPO_ROOT"
 
 MESA_DISTROS=(ubuntu-24.04 arch fedora)
-NVIDIA_DISTROS=(ubuntu-nvidia arch-nvidia fedora-nvidia)
 APIS=(vulkan egl opengl opencl)
-NVIDIA_VERSION=${NVIDIA_VERSION:-550}
+
+NVIDIA_DISTROS=(ubuntu-nvidia arch-nvidia fedora-nvidia)
+# Three driver branches spanning ~2024-2025, all T4-supported,
+# all reachable on NVIDIA's CDN.
+NVIDIA_VERSIONS=(535.230.02 550.163.01 575.64.05)
 
 RESULTS_DIR=tests/e2e/results
 rm -rf "$RESULTS_DIR"
@@ -51,37 +60,36 @@ for distro in "${MESA_DISTROS[@]}"; do
   done
 done
 
-# ----- Tier 2: Host-NVIDIA static comparison -----
-# Per-distro: build the *-nvidia image and run verify-host-nvidia
-# against its own filesystem. The Ubuntu cell takes NVIDIA_VERSION
-# (driver branch); Arch and Fedora track whatever current is.
-echo "==> Building NVIDIA static-comparison images"
+# ----- Tier 2: Pinned-version NVIDIA static comparison -----
+echo "==> Building NVIDIA static-comparison images (3 distros × 3 versions)"
 declare -A NVIDIA_STATUS
 for distro in "${NVIDIA_DISTROS[@]}"; do
-  echo "    - $distro"
-  if [ "$distro" = ubuntu-nvidia ]; then
-    BUILD_ARGS=(--build-arg "NVIDIA_VERSION=$NVIDIA_VERSION")
-  else
-    BUILD_ARGS=()
-  fi
-  if docker build -q "${BUILD_ARGS[@]}" \
-      -f "tests/e2e/containers/$distro/Dockerfile" \
-      -t "gpu-probe-$distro" . ; then
-    NVIDIA_STATUS["$distro"]=pending
-  else
-    NVIDIA_STATUS["$distro"]=build-failed
-  fi
+  for v in "${NVIDIA_VERSIONS[@]}"; do
+    tag="gpu-probe-${distro}-${v}"
+    echo "    - $distro @ $v"
+    if docker build -q \
+        --build-arg "NVIDIA_VERSION=$v" \
+        -f "tests/e2e/containers/$distro/Dockerfile" \
+        -t "$tag" . ; then
+      NVIDIA_STATUS["$distro/$v"]=pending
+    else
+      NVIDIA_STATUS["$distro/$v"]=build-failed
+    fi
+  done
 done
 
-echo "==> Running verify-host-nvidia in each NVIDIA image"
+echo "==> Running verify-host-nvidia in each pinned image"
 for distro in "${NVIDIA_DISTROS[@]}"; do
-  [ "${NVIDIA_STATUS[$distro]}" = "build-failed" ] && continue
-  log="$RESULTS_DIR/nvidia-host/$distro.log"
-  if docker run --rm "gpu-probe-$distro" > "$log" 2>&1; then
-    NVIDIA_STATUS["$distro"]=ok
-  else
-    NVIDIA_STATUS["$distro"]=fail
-  fi
+  for v in "${NVIDIA_VERSIONS[@]}"; do
+    [ "${NVIDIA_STATUS["$distro/$v"]}" = "build-failed" ] && continue
+    tag="gpu-probe-${distro}-${v}"
+    log="$RESULTS_DIR/nvidia-host/${distro}-${v}.log"
+    if docker run --rm "$tag" > "$log" 2>&1; then
+      NVIDIA_STATUS["$distro/$v"]=ok
+    else
+      NVIDIA_STATUS["$distro/$v"]=fail
+    fi
+  done
 done
 
 # ----- Summary -----
@@ -98,10 +106,17 @@ for distro in "${MESA_DISTROS[@]}"; do
 done
 
 echo
-echo "Host-NVIDIA static comparison"
-echo "-----------------------------"
+echo "NVIDIA static comparison (pinned, .run installer)"
+echo "-------------------------------------------------"
+printf "%-16s" "distro"
+for v in "${NVIDIA_VERSIONS[@]}"; do printf " %-13s" "$v"; done
+echo
 for distro in "${NVIDIA_DISTROS[@]}"; do
-  printf "%-16s %s\n" "$distro" "${NVIDIA_STATUS[$distro]}"
+  printf "%-16s" "$distro"
+  for v in "${NVIDIA_VERSIONS[@]}"; do
+    printf " %-13s" "${NVIDIA_STATUS["$distro/$v"]}"
+  done
+  echo
 done
 
 # ----- Exit -----

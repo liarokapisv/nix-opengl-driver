@@ -1,21 +1,19 @@
-# Static-comparison container: Arch with NVIDIA userspace installed via
-# pacman (`nvidia-utils` + `opencl-nvidia`, no kernel module). Drives
-# `verify-host-nvidia` against the resulting filesystem.
-#
-# Unlike Ubuntu's archive, Arch's main repos only carry the *current*
-# driver version; pinning to a specific branch would require pointing
-# at archive.archlinux.org. Today we accept whatever current is — the
-# value of this cell is "do RPM/Arch lib layouts trip up our scanner"
-# more than "what does driver 535 look like".
+# Static-comparison container: Arch + an NVIDIA driver version from
+# NVIDIA's official .run installer. See ubuntu-nvidia/Dockerfile for
+# why .run instead of pacman's nvidia-utils.
 FROM archlinux:latest
 
+ARG NVIDIA_VERSION=575.64.05
+
 # Stale archlinux:latest keys can't validate signatures; trust the
-# image hash and skip pacman sig verification (same workaround as the
-# Mesa Arch container).
+# image hash and skip pacman sig verification.
 RUN sed -i 's/^SigLevel.*/SigLevel = Never/' /etc/pacman.conf \
- && pacman -Syu --noconfirm curl ca-certificates xz sudo git \
-                            nvidia-utils opencl-nvidia \
+ && pacman -Syu --noconfirm curl ca-certificates xz sudo git patchelf \
  && pacman -Scc --noconfirm
+
+COPY tests/e2e/containers/_lib/install-nvidia-run.sh /usr/local/bin/install-nvidia-run.sh
+RUN NVIDIA_VERSION=${NVIDIA_VERSION} TARGET_LIB_DIR=/usr/lib \
+    /usr/local/bin/install-nvidia-run.sh
 
 RUN curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix \
     | sh -s -- install linux --init none --no-confirm \
