@@ -21,10 +21,11 @@ Ongoing work that is **deferred** from the current focus (Mesa containers + loca
 
 
 
-- **Build-time NVIDIA farm test with pinned versions.** Verify the symlinkfarm produced by `--nvidia-build-time` resolves and links against an explicit nixpkgs NVIDIA driver version (e.g. 550.x, 535.x). For both Mesa and NVIDIA recipes, assert the farm output passes a static link-check before any runtime test.
-- **Ubuntu container test with build-time NVIDIA farm.** A dedicated container that installs the **same** NVIDIA driver version via `apt` (so the host-equivalent userspace is on disk at known paths), then has our tool produce the build-time NVIDIA farm pinned to that same version. Compare the two trees.
-- **`--host-nvidia` mode test.** Container has the NVIDIA driver installed via the distro package manager (no DKMS — use the headless `libnvidia-gl-X libnvidia-compute-X nvidia-utils-X` variants). Invoke `nix-opengl-driver build --host-nvidia` to assemble the farm from bind-mount-style host paths. Compare against the build-time NVIDIA farm output from the corresponding pinned version. **Do not run `gpu-probe` against NVIDIA containers** — without real silicon, `vkCreateInstance` will fail at the kernel boundary. NVIDIA coverage is symlinkfarm-output comparison only, not loader-end-to-end.
-- **Full integrated local test suite.** Extend `tests/e2e/run.sh` to cover the Mesa probes **and** the NVIDIA symlinkfarm-inspection matrices in one invocation.
+- **Ubuntu container test for `--host-nvidia` — LANDED.** `tests/e2e/containers/ubuntu-nvidia/Dockerfile` installs the headless NVIDIA userspace via `apt` (`libnvidia-gl-$V`, `libnvidia-compute-$V`, `libnvidia-extra-$V`, `libnvidia-common-$V`, `libnvidia-decode-$V`, `libnvidia-encode-$V`, `libnvidia-cfg1-$V`, `libnvidia-fbc1-$V`; no DKMS, no kernel module), then runs `verify-host-nvidia --source /`. Build arg `NVIDIA_VERSION` selects the driver branch. The container exits with the verify subcommand's exit code: 0 only if every Ubuntu-shipped NVIDIA lib is in `LIB_PATTERNS` AND reached the assembled farm. `tests/e2e/run.sh` runs this as Tier 2 alongside the Mesa Tier 1.
+
+- **Build-time NVIDIA farm test with pinned versions — DEFERRED.** Separate from the host-nvidia comparison above. Verify the symlinkfarm produced by `--nvidia-build-time <V>` (nixpkgs `nvidiaPackages.mkDriver`) resolves and link-checks for an explicit version. Compare the nixpkgs-built farm tree against the apt-installed Ubuntu tree for the same version `V` to catch divergence between nixpkgs's mkDriver and NVIDIA's official userspace. Probably another container variant alongside `ubuntu-nvidia`.
+
+- **Run `gpu-probe` inside NVIDIA containers — DEFERRED.** Without real silicon, `vkCreateInstance` fails at the kernel boundary; NVIDIA coverage stays symlinkfarm-output comparison only until we have an AWS spot harness (Tier B).
 
 ## Tier B (later, deferred per design discussion)
 
