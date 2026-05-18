@@ -7,19 +7,32 @@ use crate::probe_result::{DeviceInfo, ProbeResult};
 use khronos_egl as egl;
 use std::ffi::{c_void, CStr};
 
+const PLATFORM_SURFACELESS_MESA: egl::Enum = 0x31DD;
+
 pub fn probe() -> ProbeResult {
     let lib = match unsafe { libloading::Library::new("libEGL.so.1") } {
         Ok(l) => l,
         Err(e) => return ProbeResult::failed("opengl", format!("dlopen libEGL.so.1 failed: {e}")),
     };
-    let egl = match unsafe { egl::DynamicInstance::<egl::EGL1_4>::load_required_from(lib) } {
+    let egl = match unsafe { egl::DynamicInstance::<egl::EGL1_5>::load_required_from(lib) } {
         Ok(e) => e,
-        Err(e) => return ProbeResult::failed("opengl", format!("load EGL 1.4 failed: {e}")),
+        Err(e) => return ProbeResult::failed("opengl", format!("load EGL 1.5 failed: {e}")),
     };
 
-    let display = match unsafe { egl.get_display(egl::DEFAULT_DISPLAY) } {
-        Some(d) => d,
-        None => return ProbeResult::failed("opengl", "eglGetDisplay returned NO_DISPLAY"),
+    let display = match unsafe {
+        egl.get_platform_display(
+            PLATFORM_SURFACELESS_MESA,
+            egl::DEFAULT_DISPLAY,
+            &[egl::ATTRIB_NONE],
+        )
+    } {
+        Ok(d) => d,
+        Err(e) => {
+            return ProbeResult::failed(
+                "opengl",
+                format!("eglGetPlatformDisplay(SURFACELESS_MESA) failed: {e}"),
+            )
+        }
     };
     if let Err(e) = egl.initialize(display) {
         return ProbeResult::failed("opengl", format!("eglInitialize failed: {e}"));

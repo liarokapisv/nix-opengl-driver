@@ -1,6 +1,11 @@
 FROM archlinux:latest
 
-RUN pacman -Syu --noconfirm curl ca-certificates xz sudo git \
+# Stale archlinux:latest base images carry expired signing keys, so even
+# `pacman -Sy archlinux-keyring` fails signature validation in a chicken/egg
+# loop. For a test container whose trust is already rooted in the base image
+# hash, disabling pacman sig verification is the pragmatic unblock.
+RUN sed -i 's/^SigLevel.*/SigLevel = Never/' /etc/pacman.conf \
+ && pacman -Syu --noconfirm curl ca-certificates xz sudo git \
  && pacman -Scc --noconfirm
 
 # DeterminateSystems installer handles containers without nixbld group / systemd.
@@ -13,7 +18,15 @@ ENV PATH=/nix/var/nix/profiles/default/bin:$PATH
 WORKDIR /work
 COPY . /work
 
-RUN nix run .#nix-opengl-driver -- build \
+# Pin NIX_PATH to the flake's locked nixpkgs so the farm's glibc matches the
+# probe's glibc — see ubuntu Dockerfile for the libc-ABI rationale.
+ENV NIX_PATH=""
+RUN NIXPKGS_PATH=$(nix eval --raw --impure --expr '(builtins.getFlake "/work").inputs.nixpkgs.outPath') \
+ && FARM=$(NIX_PATH="nixpkgs=$NIXPKGS_PATH" nix run .#nix-opengl-driver -- build 2>&1 | tail -1) \
+ && echo "$FARM" > /opengl-driver-path \
  && nix build .#gpu-probe --no-link --print-out-paths
 
-ENTRYPOINT ["nix", "run", ".#gpu-probe", "--"]
+RUN printf '#!/bin/sh\nln -sfn "$(cat /opengl-driver-path)" /run/opengl-driver\nexec nix run .#gpu-probe -- "$@"\n' > /entrypoint.sh \
+ && chmod +x /entrypoint.sh
+
+ENTRYPOINT ["/entrypoint.sh"]

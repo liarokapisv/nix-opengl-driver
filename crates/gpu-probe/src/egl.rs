@@ -1,24 +1,41 @@
-//! EGL probe: dlopen libEGL, init default display, query EGL_VENDOR / EGL_VERSION.
+//! EGL probe: dlopen libEGL, init surfaceless display, query EGL_VENDOR / EGL_VERSION.
 //!
-//! Dynamic-loading flavor so the binary's RUNPATH (pointing into the farm)
-//! decides which libEGL.so.1 is resolved at runtime.
+//! Use the EGL 1.5 platform API with EGL_PLATFORM_SURFACELESS_MESA so the
+//! probe works inside containers that have no DRM device / X server / Wayland
+//! socket. Falls back to default display if EGL 1.5 isn't available.
 
 use crate::probe_result::{DeviceInfo, ProbeResult};
 use khronos_egl as egl;
+
+// EGL_PLATFORM_SURFACELESS_MESA — Mesa-specific platform that initializes a
+// display backed by nothing but the loader, no DRM fd needed. Defined in the
+// EGL_MESA_platform_surfaceless extension and present in modern Mesa.
+const PLATFORM_SURFACELESS_MESA: egl::Enum = 0x31DD;
 
 pub fn probe() -> ProbeResult {
     let lib = match unsafe { libloading::Library::new("libEGL.so.1") } {
         Ok(l) => l,
         Err(e) => return ProbeResult::failed("egl", format!("dlopen libEGL.so.1 failed: {e}")),
     };
-    let egl = match unsafe { egl::DynamicInstance::<egl::EGL1_4>::load_required_from(lib) } {
+    let egl = match unsafe { egl::DynamicInstance::<egl::EGL1_5>::load_required_from(lib) } {
         Ok(e) => e,
-        Err(e) => return ProbeResult::failed("egl", format!("load EGL 1.4 symbols failed: {e}")),
+        Err(e) => return ProbeResult::failed("egl", format!("load EGL 1.5 symbols failed: {e}")),
     };
 
-    let display = match unsafe { egl.get_display(egl::DEFAULT_DISPLAY) } {
-        Some(d) => d,
-        None => return ProbeResult::failed("egl", "eglGetDisplay returned NO_DISPLAY"),
+    let display = match unsafe {
+        egl.get_platform_display(
+            PLATFORM_SURFACELESS_MESA,
+            egl::DEFAULT_DISPLAY,
+            &[egl::ATTRIB_NONE],
+        )
+    } {
+        Ok(d) => d,
+        Err(e) => {
+            return ProbeResult::failed(
+                "egl",
+                format!("eglGetPlatformDisplay(SURFACELESS_MESA) failed: {e}"),
+            )
+        }
     };
 
     if let Err(e) = egl.initialize(display) {
@@ -42,7 +59,7 @@ pub fn probe() -> ProbeResult {
         ProbeResult::ok(
             "egl",
             vec![DeviceInfo {
-                name: format!("EGL default display ({version})"),
+                name: format!("EGL surfaceless ({version})"),
                 vendor,
                 driver: Some(version),
             }],

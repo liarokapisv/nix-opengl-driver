@@ -29,5 +29,6 @@ pkgs.buildEnv {
 
     mesa # Core Mesa drivers for OpenGL, Vulkan (RADV), VA-API, and VDPAU
     mesa.opencl # Clover OpenCL for older AMD/Nouveau
+    pocl # Portable OpenCL: CPU device for hosts without GPU OpenCL
   ];
 }
