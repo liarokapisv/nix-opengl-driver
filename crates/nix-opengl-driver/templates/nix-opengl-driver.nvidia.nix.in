@@ -15,6 +15,7 @@ pkgs.buildEnv {
     libvdpau-va-gl # VDPAU wrapper to use VA-API backend
 
     vulkan-loader # Vulkan loader
+    ocl-icd # OpenCL ICD loader (provides libOpenCL.so.1)
 
     # amdvlk was removed from nixpkgs (AMD deprecated it; RADV via Mesa is
     # the replacement).

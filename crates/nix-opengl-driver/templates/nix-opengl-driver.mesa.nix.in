@@ -13,14 +13,19 @@ pkgs.buildEnv {
     libvdpau-va-gl # VDPAU wrapper to use VA-API backend
 
     vulkan-loader # Vulkan loader
+    ocl-icd # OpenCL ICD loader (provides libOpenCL.so.1)
 
-    # amdvlk was removed from nixpkgs (AMD deprecated it; RADV via Mesa is
-    # the replacement and ships in `mesa` below).
-
-    intel-media-driver # Modern VA-API driver for Intel (Broadwell+)
-    intel-vaapi-driver # Older VA-API driver for Intel
-    intel-ocl # OpenCL for Intel GPUs
-    rocmPackages.clr.icd # OpenCL for modern AMD GPUs (ROCm)
+    # NOTE: Vendor-specific ICDs (intel-media-driver, intel-vaapi-driver,
+    # intel-ocl, rocmPackages.clr.icd) are deliberately *not* included here.
+    # Per DESIGN.md §"Recipe selection", these should be conditionally added
+    # based on detected hardware. Today the gating doesn't exist; including
+    # them unconditionally in the Mesa recipe drags in ~3GB of ROCm and
+    # Intel-OCL closures for every farm build, with no benefit on hosts that
+    # don't have that hardware. They will return once the host detector grows
+    # per-vendor conditionals (see TODO.md "Add proper driver-mode flags").
+    #
+    # amdvlk was removed from nixpkgs entirely (AMD deprecated it; RADV via
+    # Mesa is the replacement and ships in `mesa` below).
 
     mesa # Core Mesa drivers for OpenGL, Vulkan (RADV), VA-API, and VDPAU
     mesa.opencl # Clover OpenCL for older AMD/Nouveau
