@@ -152,6 +152,23 @@ pub enum Commands {
 
     /// Dump the persisted NVIDIA version→hash map
     HashStore,
+
+    /// Assemble a `--host-nvidia`-style farm against an explicit source
+    /// tree (e.g. the output of `dpkg-deb -x` on Ubuntu's
+    /// `libnvidia-*.deb` family) and report any NVIDIA libraries that
+    /// were present in the source but missing from the produced farm.
+    /// Exits non-zero on a non-empty diff.
+    VerifyHostNvidia {
+        /// Root directory laid out like a filesystem (`./usr/lib/...`,
+        /// `./usr/share/...`, `./usr/bin/...`). Use `dpkg-deb -x <deb>
+        /// <dir>` for one or more NVIDIA .debs, then point `--source`
+        /// at `<dir>`.
+        #[arg(long)]
+        source: PathBuf,
+        /// Where to assemble the comparison farm. Default: tempdir.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[cfg(test)]

@@ -11,7 +11,15 @@ Ongoing work that is **deferred** from the current focus (Mesa containers + loca
   - **Still verify** under a real Ubuntu+NVIDIA container that the patchelf-rewritten RUNPATH is sufficient and that no host libc/libpthread sneaks in via a missed pattern. Plug-into the matrix from the next bullet.
 - **Template placeholders for CUDA discovery — DEFERRED.** Support `{CUDA_URL}`, `{CUDA_HASH}`, `{CUDA_VERSION}` substitution in generated Nix expressions; the builder fills them in after version detection and `nix-prefetch`. Needs a CUDA-version detector first (e.g. `nvidia-smi --query-gpu=cuda_version --format=csv`).
 
-## NVIDIA test coverage (deferred until tool flags above land)
+## NVIDIA test coverage
+
+- **`verify-host-nvidia` subcommand — LANDED.** Point it at a `.deb`-extraction root (from `dpkg-deb -x libnvidia-*.deb <dir>`) via `--source`, optionally `--out` for the assembled comparison farm. The command runs `host_nvidia::assemble_with(HostScan::rebased_under(<dir>))`, then computes two diffs against the source tree:
+  1. `missing_in_farm`: libraries the source had that matched our patterns but didn't reach the farm (internal copy/alias bug — should always be empty).
+  2. `uncovered_nvidia_libs`: libraries whose basename looks NVIDIA-related (`libnvidia-*`, `libcuda*`, `libGLX_nvidia*`, etc.) but don't match `LIB_PATTERNS` — i.e. new libraries an Ubuntu .deb shipped that need to be added to the pattern set.
+  
+  Exits non-zero on a non-empty diff in either bucket. Tests in `host_nvidia::tests::{uncovered_libs_flagged, assemble_with_rebased_root_finds_everything}`.
+
+
 
 - **Build-time NVIDIA farm test with pinned versions.** Verify the symlinkfarm produced by `--nvidia-build-time` resolves and links against an explicit nixpkgs NVIDIA driver version (e.g. 550.x, 535.x). For both Mesa and NVIDIA recipes, assert the farm output passes a static link-check before any runtime test.
 - **Ubuntu container test with build-time NVIDIA farm.** A dedicated container that installs the **same** NVIDIA driver version via `apt` (so the host-equivalent userspace is on disk at known paths), then has our tool produce the build-time NVIDIA farm pinned to that same version. Compare the two trees.

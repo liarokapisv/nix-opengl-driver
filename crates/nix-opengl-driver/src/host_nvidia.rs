@@ -35,13 +35,63 @@ use std::process::Command;
 /// Filesystem directories scanned for NVIDIA libraries. Order matters:
 /// the first match wins when the same SONAME exists under multiple
 /// multiarch roots. Mirrors nvidia-container-toolkit's search list.
-const HOST_LIB_DIRS: &[&str] = &[
+const DEFAULT_LIB_DIRS: &[&str] = &[
     "/usr/lib/x86_64-linux-gnu", // Debian / Ubuntu multiarch
     "/usr/lib64",                // Fedora / RHEL / openSUSE
     "/lib/x86_64-linux-gnu",
     "/lib64",
     "/usr/lib",                  // Arch and minimal layouts
 ];
+
+/// Search roots for ICD/loader manifests. Tested in order; the first
+/// hit wins. Each `ManifestSpec.host` path is resolved relative to one
+/// of these roots — so when verifying against a `.deb` extraction we
+/// can point the search at the extraction root and still discover
+/// `usr/share/vulkan/icd.d/nvidia_icd.x86_64.json` etc.
+const DEFAULT_FS_ROOTS: &[&str] = &["/"];
+
+const DEFAULT_BIN_DIRS: &[&str] = &["/usr/bin", "/bin"];
+
+/// Where on the filesystem to look for NVIDIA artifacts. Production
+/// callers use `HostScan::default()` (the well-known multiarch +
+/// `/usr/bin` layout); tests and the `verify-host-nvidia` subcommand
+/// point this at an arbitrary root (e.g. the directory produced by
+/// `dpkg-deb -x` against Ubuntu's `libnvidia-*.deb` family).
+#[non_exhaustive]
+#[derive(Debug, Clone)]
+pub struct HostScan {
+    pub lib_dirs: Vec<PathBuf>,
+    pub fs_roots: Vec<PathBuf>,
+    pub bin_dirs: Vec<PathBuf>,
+}
+
+impl Default for HostScan {
+    fn default() -> Self {
+        Self {
+            lib_dirs: DEFAULT_LIB_DIRS.iter().map(PathBuf::from).collect(),
+            fs_roots: DEFAULT_FS_ROOTS.iter().map(PathBuf::from).collect(),
+            bin_dirs: DEFAULT_BIN_DIRS.iter().map(PathBuf::from).collect(),
+        }
+    }
+}
+
+impl HostScan {
+    /// Rebase a default scan onto a single root prefix. Useful for
+    /// pointing the scanner at a `.deb`-extraction tmpdir whose layout
+    /// mirrors a Debian/Ubuntu install (`./usr/lib/x86_64-linux-gnu`,
+    /// `./usr/share/...`, `./usr/bin/...`, etc.).
+    pub fn rebased_under(root: &Path) -> Self {
+        let prefix = |p: &str| -> PathBuf {
+            // Trim leading "/" so .join works.
+            root.join(p.trim_start_matches('/'))
+        };
+        Self {
+            lib_dirs: DEFAULT_LIB_DIRS.iter().map(|p| prefix(p)).collect(),
+            fs_roots: vec![root.to_path_buf()],
+            bin_dirs: DEFAULT_BIN_DIRS.iter().map(|p| prefix(p)).collect(),
+        }
+    }
+}
 
 /// Filename **prefixes** for NVIDIA-owned libraries. A directory entry
 /// matches if its basename equals the prefix OR starts with `<prefix>.`
@@ -84,6 +134,10 @@ const LIB_PATTERNS: &[&str] = &[
     "libnvidia-compiler.so",
     "libnvidia-ngx.so",
     "libnvidia-opencl.so",
+    // PKCS#11 + crypto (driver signature stuff). Ubuntu's
+    // libnvidia-extra-* ships these.
+    "libnvidia-pkcs11.so",
+    "libnvidia-pkcs11-openssl3.so",
     // Video / encode / decode / capture
     "libnvcuvid.so",
     "libnvidia-encode.so",
@@ -154,9 +208,6 @@ const BINARY_NAMES: &[&str] = &[
     "nvidia-cuda-mps-server",
 ];
 
-/// Where to scan for the binaries above.
-const HOST_BIN_DIRS: &[&str] = &["/usr/bin", "/bin"];
-
 /// Summary of an assembly run.
 #[non_exhaustive]
 pub struct HostFarm {
@@ -172,9 +223,18 @@ pub struct HostFarm {
     pub patchelf_ran: bool,
 }
 
-/// Assemble a host-NVIDIA farm at `root`. Existing contents at `root`
-/// are removed first.
+/// Assemble a host-NVIDIA farm at `root`, scanning the standard host
+/// paths (`/usr/lib*`, `/usr/share/...`, `/usr/bin`). Existing contents
+/// at `root` are removed first.
 pub fn assemble(root: &Path) -> Result<HostFarm> {
+    assemble_with(root, &HostScan::default())
+}
+
+/// Assemble a host-NVIDIA farm at `root`, scanning the directories
+/// specified in `scan`. Used both by `assemble` (production) and by
+/// `verify-host-nvidia` (which rebases the scan onto a `.deb`-extraction
+/// tmpdir).
+pub fn assemble_with(root: &Path, scan: &HostScan) -> Result<HostFarm> {
     if root.exists() {
         fs::remove_dir_all(root)
             .with_context(|| format!("clearing existing farm at {}", root.display()))?;
@@ -182,14 +242,15 @@ pub fn assemble(root: &Path) -> Result<HostFarm> {
     let lib_dir = root.join("lib");
     fs::create_dir_all(&lib_dir).context("creating farm lib dir")?;
 
-    let copied_main = discover_and_copy_libs(LIB_PATTERNS, &lib_dir)?;
-    let copied_trans = discover_and_copy_libs(TRANSITIVE_PATTERNS, &lib_dir)?;
+    let copied_main = discover_and_copy_libs(&scan.lib_dirs, LIB_PATTERNS, &lib_dir)?;
+    let copied_trans = discover_and_copy_libs(&scan.lib_dirs, TRANSITIVE_PATTERNS, &lib_dir)?;
 
     if copied_main.is_empty() {
         bail!(
-            "no NVIDIA host libraries found under any of {HOST_LIB_DIRS:?}. \
+            "no NVIDIA host libraries found under any of {:?}. \
              Inside a container, ensure nvidia-container-toolkit/CDI has \
-             bind-mounted the NVIDIA userspace before running `--host-nvidia`."
+             bind-mounted the NVIDIA userspace before running `--host-nvidia`.",
+            scan.lib_dirs
         );
     }
 
@@ -212,8 +273,8 @@ pub fn assemble(root: &Path) -> Result<HostFarm> {
         );
     }
 
-    let n_manifests = surface_manifests(root)?;
-    let n_binaries = surface_binaries(root)?;
+    let n_manifests = surface_manifests(root, &scan.fs_roots)?;
+    let n_binaries = surface_binaries(root, &scan.bin_dirs)?;
 
     Ok(HostFarm {
         root: root.to_path_buf(),
@@ -224,23 +285,26 @@ pub fn assemble(root: &Path) -> Result<HostFarm> {
     })
 }
 
-/// Scan `HOST_LIB_DIRS` for files whose basename matches any of
-/// `patterns`. Copies each distinct *canonical* file once into
-/// `farm_lib_dir` and creates symlinks for every alias name that
-/// pointed at the same canonical file. Returns the list of *copied*
-/// file paths (not the alias symlinks).
-fn discover_and_copy_libs(patterns: &[&str], farm_lib_dir: &Path) -> Result<Vec<PathBuf>> {
+/// Scan `lib_dirs` for files whose basename matches any of `patterns`.
+/// Copies each distinct *canonical* file once into `farm_lib_dir` and
+/// creates symlinks for every alias name that pointed at the same
+/// canonical file. Returns the list of *copied* file paths (not the
+/// alias symlinks).
+fn discover_and_copy_libs(
+    lib_dirs: &[PathBuf],
+    patterns: &[&str],
+    farm_lib_dir: &Path,
+) -> Result<Vec<PathBuf>> {
     // canonical host path → basename of the file inside the farm
     let mut copied: HashMap<PathBuf, String> = HashMap::new();
     // (alias-name-in-farm, real-name-in-farm) to materialize after copying
     let mut aliases: Vec<(String, String)> = vec![];
 
-    for dir in HOST_LIB_DIRS {
-        let dir_path = Path::new(dir);
+    for dir_path in lib_dirs {
         if !dir_path.is_dir() {
             continue;
         }
-        let entries = match fs::read_dir(dir_path) {
+        let entries = match fs::read_dir(&dir_path) {
             Ok(e) => e,
             Err(_) => continue,
         };
@@ -360,19 +424,29 @@ fn patchelf_rpath(path: &Path) -> Result<()> {
 /// canonical share/ and etc/ paths. Symlinks (not copies) — the
 /// manifests are tiny JSON / text files and a symlink is fine since
 /// they're not patchelfed.
-fn surface_manifests(root: &Path) -> Result<usize> {
+///
+/// `fs_roots` is the list of filesystem prefixes to try for each
+/// `ManifestSpec.host`. In production this is `["/"]`; under `verify-
+/// host-nvidia` it's a `.deb`-extraction tmpdir so we look up
+/// `/usr/share/vulkan/icd.d/nvidia_icd.json` under `<root>/usr/share/...`.
+fn surface_manifests(root: &Path, fs_roots: &[PathBuf]) -> Result<usize> {
     let mut count = 0;
     for spec in MANIFESTS {
-        let host_path = Path::new(spec.host);
-        if !host_path.exists() {
-            continue;
-        }
+        let relative = spec.host.trim_start_matches('/');
+        let host_path = fs_roots
+            .iter()
+            .map(|r| r.join(relative))
+            .find(|p| p.exists());
+        let host_path = match host_path {
+            Some(p) => p,
+            None => continue,
+        };
         let dst = root.join(spec.farm);
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent)
                 .with_context(|| format!("creating {}", parent.display()))?;
         }
-        symlink(host_path, &dst).with_context(|| {
+        symlink(&host_path, &dst).with_context(|| {
             format!("symlinking manifest {} -> {}", dst.display(), host_path.display())
         })?;
         count += 1;
@@ -380,13 +454,233 @@ fn surface_manifests(root: &Path) -> Result<usize> {
     Ok(count)
 }
 
-fn surface_binaries(root: &Path) -> Result<usize> {
+/// Result of a `verify-host-nvidia` comparison.
+#[non_exhaustive]
+#[derive(Debug, Default)]
+pub struct VerifyReport {
+    /// Distinct canonical NVIDIA `.so` files found under the source
+    /// tree's `lib_dirs` *that matched our pattern set* (by canonical
+    /// path; one entry per real ELF).
+    pub source_libs: Vec<String>,
+    /// Distinct canonical files materialized under `<farm>/lib/`.
+    pub farm_libs: Vec<String>,
+    /// Libs that were in the source AND matched our patterns but
+    /// didn't make it into the farm. Non-empty here means an internal
+    /// bug in `assemble_with` (e.g. a refactor dropped a file).
+    pub missing_in_farm: Vec<String>,
+    /// Libs that look NVIDIA-related by basename heuristic
+    /// (`libnvidia-*`, `libcuda*`, `libGLX_nvidia*`, `libEGL_nvidia*`,
+    /// `libnvcuvid*`, `libnvoptix*`, `libvdpau_nvidia*`) but did NOT
+    /// match `LIB_PATTERNS`. Non-empty here means the pattern set has
+    /// a gap — a new NVIDIA lib that we need to add to `LIB_PATTERNS`.
+    pub uncovered_nvidia_libs: Vec<String>,
+    /// Manifests surfaced (relative to farm root).
+    pub manifests: Vec<String>,
+    /// Binaries surfaced (relative to farm root).
+    pub binaries: Vec<String>,
+}
+
+impl VerifyReport {
+    pub fn is_clean(&self) -> bool {
+        self.missing_in_farm.is_empty() && self.uncovered_nvidia_libs.is_empty()
+    }
+}
+
+/// Heuristic: does this basename "look NVIDIA-related" by name alone,
+/// independent of `LIB_PATTERNS`? Used by the verify path to detect
+/// new NVIDIA libraries that have shown up in a newer .deb release
+/// but aren't yet in our pattern allowlist.
+fn looks_nvidia_related(name: &str) -> bool {
+    name.starts_with("libnvidia-")
+        || name.starts_with("libnvidia.")
+        || name.starts_with("libcuda.")
+        || name == "libcuda.so"
+        || name.starts_with("libcudadebugger.")
+        || name == "libcudadebugger.so"
+        || name.starts_with("libGLX_nvidia.")
+        || name == "libGLX_nvidia.so"
+        || name.starts_with("libEGL_nvidia.")
+        || name == "libEGL_nvidia.so"
+        || name.starts_with("libGLESv1_CM_nvidia.")
+        || name == "libGLESv1_CM_nvidia.so"
+        || name.starts_with("libGLESv2_nvidia.")
+        || name == "libGLESv2_nvidia.so"
+        || name.starts_with("libglxserver_nvidia.")
+        || name == "libglxserver_nvidia.so"
+        || name.starts_with("libnvcuvid.")
+        || name == "libnvcuvid.so"
+        || name.starts_with("libnvoptix.")
+        || name == "libnvoptix.so"
+        || name.starts_with("libvdpau_nvidia.")
+        || name == "libvdpau_nvidia.so"
+}
+
+fn matches_lib_patterns(name: &str) -> bool {
+    LIB_PATTERNS
+        .iter()
+        .any(|p| name == *p || name.starts_with(&format!("{p}.")))
+}
+
+/// Run `assemble_with` against `source_root` and produce a structured
+/// diff against the source tree. Caller decides what to do on a
+/// non-empty `missing_in_farm` (typically: print and exit non-zero).
+///
+/// `source_root` is typically a directory produced by `dpkg-deb -x` on
+/// Ubuntu's `libnvidia-*.deb` / `nvidia-utils-*.deb` package set. The
+/// .deb extraction layout mirrors a real root: `usr/lib/x86_64-linux-gnu`,
+/// `usr/share/vulkan/icd.d`, `usr/bin`, etc.
+pub fn verify_against_source(source_root: &Path, farm_root: &Path) -> Result<VerifyReport> {
+    let scan = HostScan::rebased_under(source_root);
+    let _farm = assemble_with(farm_root, &scan)?;
+
+    // Enumerate canonical NVIDIA files in the source (the ground truth)
+    // and in the farm (what we actually produced), then compute the diff.
+    let (covered, uncovered) = enumerate_source_libs(&scan.lib_dirs);
+    let farm_libs = list_real_files(&farm_root.join("lib"));
+
+    let mut missing = Vec::new();
+    for s in &covered {
+        if !farm_libs.contains(s) {
+            missing.push(s.clone());
+        }
+    }
+    missing.sort();
+
+    let mut manifests = list_relative_symlinks(farm_root, "share");
+    manifests.extend(list_relative_symlinks(farm_root, "etc"));
+    manifests.sort();
+
+    let mut binaries = list_relative_symlinks(farm_root, "bin");
+    binaries.sort();
+
+    Ok(VerifyReport {
+        source_libs: {
+            let mut v = covered;
+            v.sort();
+            v
+        },
+        farm_libs: {
+            let mut v = farm_libs;
+            v.sort();
+            v
+        },
+        missing_in_farm: missing,
+        uncovered_nvidia_libs: {
+            let mut v = uncovered;
+            v.sort();
+            v
+        },
+        manifests,
+        binaries,
+    })
+}
+
+/// Enumerate the *real* NVIDIA library files under `lib_dirs`. Returns
+/// `(covered, uncovered)`:
+///   - `covered`: canonical basenames whose original name matched
+///     `LIB_PATTERNS` (the libs we expect to surface).
+///   - `uncovered`: canonical basenames whose name *looks* NVIDIA-
+///     related (`libnvidia-*`, `libcuda*`, `libGLX_nvidia*`, …) but
+///     did NOT match `LIB_PATTERNS`. These are the coverage gaps —
+///     either a newly-introduced NVIDIA lib our patterns don't know
+///     about, or a false-positive that should be added to a denylist.
+///
+/// Aliases (`libcuda.so` → `libcuda.so.1` → real) collapse to one
+/// entry — the canonical real file's basename — in whichever bucket
+/// the original matching name pointed at.
+fn enumerate_source_libs(lib_dirs: &[PathBuf]) -> (Vec<String>, Vec<String>) {
+    use std::collections::BTreeSet;
+    let mut covered: BTreeSet<String> = BTreeSet::new();
+    let mut uncovered: BTreeSet<String> = BTreeSet::new();
+
+    for dir_path in lib_dirs {
+        if !dir_path.is_dir() {
+            continue;
+        }
+        let entries = match fs::read_dir(dir_path) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name_str = match name.to_str() {
+                Some(s) => s,
+                None => continue,
+            };
+            let canon = match fs::canonicalize(entry.path()) {
+                Ok(c) => c,
+                Err(_) => continue,
+            };
+            let canon_base = match canon.file_name().and_then(|n| n.to_str()) {
+                Some(b) => b.to_string(),
+                None => continue,
+            };
+
+            if matches_lib_patterns(name_str) {
+                covered.insert(canon_base);
+            } else if looks_nvidia_related(name_str) {
+                uncovered.insert(canon_base);
+            }
+        }
+    }
+    (
+        covered.into_iter().collect(),
+        uncovered.into_iter().collect(),
+    )
+}
+
+fn list_real_files(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return out,
+    };
+    for entry in entries.flatten() {
+        let meta = match entry.file_type() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        // We want the *real* files, not the alias symlinks.
+        if meta.is_file() {
+            if let Some(s) = entry.file_name().to_str() {
+                out.push(s.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn list_relative_symlinks(root: &Path, sub: &str) -> Vec<String> {
+    fn walk(base: &Path, current: &Path, acc: &mut Vec<String>) {
+        let entries = match fs::read_dir(current) {
+            Ok(e) => e,
+            Err(_) => return,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let meta = match entry.file_type() {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            if meta.is_dir() {
+                walk(base, &path, acc);
+            } else if let Ok(rel) = path.strip_prefix(base) {
+                acc.push(rel.display().to_string());
+            }
+        }
+    }
+    let mut acc = Vec::new();
+    walk(root, &root.join(sub), &mut acc);
+    acc
+}
+
+fn surface_binaries(root: &Path, bin_dirs: &[PathBuf]) -> Result<usize> {
     let bin_dir = root.join("bin");
     fs::create_dir_all(&bin_dir).context("creating farm bin dir")?;
     let mut count = 0;
     for name in BINARY_NAMES {
-        for host_dir in HOST_BIN_DIRS {
-            let host_path = Path::new(host_dir).join(name);
+        for host_dir in bin_dirs {
+            let host_path = host_dir.join(name);
             if host_path.exists() {
                 let dst = bin_dir.join(name);
                 symlink(&host_path, &dst)
@@ -434,15 +728,13 @@ mod tests {
         rel_symlink(&host_lib.join("libcuda.so.1"), "libcuda.so.575.57.08");
         rel_symlink(&host_lib.join("libcuda.so"), "libcuda.so.1");
 
-        // Drive discover_and_copy_libs against this fixture by
-        // temporarily overriding HOST_LIB_DIRS via a thin reimplementation
-        // — we keep the production constant unchanged.
         let farm_lib = TempDir::new().unwrap();
-        let copied = scan_one_dir_for_test(
-            &host_lib,
+        let copied = discover_and_copy_libs(
+            &[host_lib.clone()],
             &["libcuda.so"],
             farm_lib.path(),
-        );
+        )
+        .unwrap();
 
         // Real file copied exactly once.
         assert_eq!(copied.len(), 1, "real file copied exactly once: {copied:?}");
@@ -466,7 +758,8 @@ mod tests {
         );
     }
 
-    /// Non-matching basenames are ignored.
+    /// Non-matching basenames are ignored. Specifically: libc.so.6
+    /// MUST NOT make it into the farm (CLAUDE.md libc-ABI rule).
     #[test]
     fn unrelated_libs_skipped() {
         let host = TempDir::new().unwrap();
@@ -475,13 +768,13 @@ mod tests {
         touch(&host_lib.join("libcuda.so.575.57.08"));
 
         let farm_lib = TempDir::new().unwrap();
-        let copied = scan_one_dir_for_test(
-            &host_lib,
-            &["libcuda.so"],
+        let copied = discover_and_copy_libs(
+            &[host_lib.clone()],
+            LIB_PATTERNS,
             farm_lib.path(),
-        );
+        )
+        .unwrap();
 
-        // Only libcuda copied; libc.so.6 not.
         let names: Vec<_> = copied
             .iter()
             .map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
@@ -490,68 +783,123 @@ mod tests {
         assert!(!farm_lib.path().join("libc.so.6").exists());
     }
 
-    /// Manifest surfacing: only host-present specs are symlinked,
-    /// missing ones don't error.
+    /// `surface_manifests` finds manifests via the configurable
+    /// `fs_roots` list, so a `.deb`-extraction root works just like
+    /// `/` in production.
     #[test]
-    fn manifests_are_optional() {
+    fn manifests_resolved_under_rebased_root() {
         let host = TempDir::new().unwrap();
-        let manifest = host.path().join("vulkan_icd.json");
-        touch(&manifest);
-        let farm = TempDir::new().unwrap();
+        let icd_dir = host.path().join("usr/share/vulkan/icd.d");
+        fs::create_dir_all(&icd_dir).unwrap();
+        fs::write(
+            icd_dir.join("nvidia_icd.x86_64.json"),
+            r#"{"file_format_version":"1.0.0"}"#,
+        )
+        .unwrap();
 
-        // We can't reuse surface_manifests directly (it consults host
-        // absolute paths), but ManifestSpec's behavior is straightforward
-        // — exercise the create-parent + symlink path explicitly.
-        let dst = farm.path().join("share/vulkan/icd.d/x.json");
-        fs::create_dir_all(dst.parent().unwrap()).unwrap();
-        symlink(&manifest, &dst).unwrap();
-        assert!(dst.symlink_metadata().unwrap().file_type().is_symlink());
-        assert_eq!(fs::read_link(&dst).unwrap(), manifest);
+        let farm = TempDir::new().unwrap();
+        let n = surface_manifests(farm.path(), &[host.path().to_path_buf()]).unwrap();
+        assert_eq!(n, 1);
+
+        let surfaced = farm.path().join("share/vulkan/icd.d/nvidia_icd.x86_64.json");
+        assert!(surfaced.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(
+            fs::read_link(&surfaced).unwrap(),
+            icd_dir.join("nvidia_icd.x86_64.json")
+        );
     }
 
-    /// Test-only helper that performs the same scan as
-    /// `discover_and_copy_libs` but against a single, caller-specified
-    /// directory. Lets us exercise the matching+copy+alias logic
-    /// without touching the production `HOST_LIB_DIRS` global.
-    fn scan_one_dir_for_test(
-        host_dir: &Path,
-        patterns: &[&str],
-        farm_lib_dir: &Path,
-    ) -> Vec<PathBuf> {
-        let mut copied: HashMap<PathBuf, String> = HashMap::new();
-        let mut aliases: Vec<(String, String)> = vec![];
+    /// Verify: source contains a NVIDIA-looking lib that LIB_PATTERNS
+    /// doesn't know about (e.g. a hypothetical libnvidia-pkcs11). The
+    /// verify report should flag it under `uncovered_nvidia_libs`,
+    /// not silently ignore it.
+    #[test]
+    fn uncovered_libs_flagged() {
+        let source = TempDir::new().unwrap();
+        let source_lib = source.path().join("usr/lib/x86_64-linux-gnu");
+        fs::create_dir_all(&source_lib).unwrap();
+        // Known covered lib (control).
+        touch(&source_lib.join("libcuda.so.575.57.08"));
+        // NVIDIA-looking but not in LIB_PATTERNS (the "future lib"
+        // scenario — pick a name that's not real, so the test stays
+        // green even as we backfill LIB_PATTERNS over time).
+        touch(&source_lib.join("libnvidia-future-thing.so.999.0.0"));
+        // Definitely not NVIDIA — should be ignored, not flagged.
+        touch(&source_lib.join("libc.so.6"));
 
-        for entry in fs::read_dir(host_dir).unwrap().flatten() {
-            let name = entry.file_name();
-            let name_str = name.to_str().unwrap();
-            let matched = patterns
+        let farm = TempDir::new().unwrap();
+        let report = verify_against_source(source.path(), farm.path()).unwrap();
+
+        assert!(
+            report.source_libs.contains(&"libcuda.so.575.57.08".into()),
+            "covered lib missing from source_libs: {report:?}"
+        );
+        assert!(
+            report
+                .uncovered_nvidia_libs
                 .iter()
-                .any(|p| name_str == *p || name_str.starts_with(&format!("{p}.")));
-            if !matched {
-                continue;
-            }
-            let path = entry.path();
-            let canon = fs::canonicalize(&path).unwrap();
-            let real_basename =
-                canon.file_name().unwrap().to_str().unwrap().to_string();
-            if !copied.contains_key(&canon) {
-                fs::copy(&canon, farm_lib_dir.join(&real_basename)).unwrap();
-                copied.insert(canon.clone(), real_basename.clone());
-            }
-            if name_str != real_basename {
-                aliases.push((name_str.to_string(), real_basename));
-            }
+                .any(|l| l.starts_with("libnvidia-future-thing")),
+            "uncovered lib not flagged: {report:?}"
+        );
+        // libc.so.6 must not appear in either bucket — it's not
+        // NVIDIA-related at all.
+        assert!(!report.source_libs.iter().any(|l| l.starts_with("libc.")));
+        assert!(!report
+            .uncovered_nvidia_libs
+            .iter()
+            .any(|l| l.starts_with("libc.")));
+        assert!(!report.is_clean(), "report with uncovered libs is_clean=false");
+    }
+
+    /// End-to-end assembly against a synthetic `.deb`-style root.
+    /// Verifies that `HostScan::rebased_under` correctly threads the
+    /// root through to lib discovery, manifest surfacing, and binary
+    /// surfacing — i.e. the path the `verify-host-nvidia` subcommand
+    /// will use.
+    #[test]
+    fn assemble_with_rebased_root_finds_everything() {
+        let host = TempDir::new().unwrap();
+        let lib = host.path().join("usr/lib/x86_64-linux-gnu");
+        let icd = host.path().join("usr/share/vulkan/icd.d");
+        let bin = host.path().join("usr/bin");
+        for d in [&lib, &icd, &bin] {
+            fs::create_dir_all(d).unwrap();
         }
-        for (alias_name, real_name) in &aliases {
-            let alias_path = farm_lib_dir.join(alias_name);
-            if alias_path.exists() {
-                continue;
-            }
-            symlink(real_name, &alias_path).unwrap();
-        }
-        copied
-            .into_values()
-            .map(|n| farm_lib_dir.join(n))
-            .collect()
+        touch(&lib.join("libcuda.so.575.57.08"));
+        rel_symlink(&lib.join("libcuda.so.1"), "libcuda.so.575.57.08");
+        touch(&lib.join("libnvidia-ml.so.575.57.08"));
+        rel_symlink(&lib.join("libnvidia-ml.so.1"), "libnvidia-ml.so.575.57.08");
+        fs::write(
+            icd.join("nvidia_icd.x86_64.json"),
+            r#"{"file_format_version":"1.0.0"}"#,
+        )
+        .unwrap();
+        touch(&bin.join("nvidia-smi"));
+
+        let farm = TempDir::new().unwrap();
+        let scan = HostScan::rebased_under(host.path());
+        let result = assemble_with(farm.path(), &scan).unwrap();
+
+        assert!(result.n_libs >= 2, "n_libs >= 2 ({}: {:?})", result.n_libs, scan);
+        assert_eq!(result.n_manifests, 1);
+        assert_eq!(result.n_binaries, 1);
+
+        // Spot-check farm layout.
+        assert!(farm.path().join("lib/libcuda.so.575.57.08").exists());
+        assert!(farm.path().join("lib/libnvidia-ml.so.575.57.08").exists());
+        assert!(farm
+            .path()
+            .join("share/vulkan/icd.d/nvidia_icd.x86_64.json")
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(farm
+            .path()
+            .join("bin/nvidia-smi")
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 }

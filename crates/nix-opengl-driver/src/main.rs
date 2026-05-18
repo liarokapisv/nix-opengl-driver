@@ -190,6 +190,75 @@ fn main() -> Result<()> {
         cli::Commands::HashStore => {
             hash_store::print_store().context("printing hash store")?;
         }
+        cli::Commands::VerifyHostNvidia { source, out } => {
+            let farm_root = match out {
+                Some(p) => p,
+                None => tempfile::TempDir::new()
+                    .context("creating tempdir for verification farm")?
+                    .into_path(),
+            };
+            let report = host_nvidia::verify_against_source(&source, &farm_root)
+                .with_context(|| {
+                    format!("verifying against source {}", source.display())
+                })?;
+
+            println!("source: {}", source.display());
+            println!("farm:   {}", farm_root.display());
+            println!();
+            println!("source libs ({}):", report.source_libs.len());
+            for l in &report.source_libs {
+                println!("  {l}");
+            }
+            println!("farm libs ({}):", report.farm_libs.len());
+            for l in &report.farm_libs {
+                println!("  {l}");
+            }
+            println!("manifests ({}):", report.manifests.len());
+            for m in &report.manifests {
+                println!("  {m}");
+            }
+            println!("binaries ({}):", report.binaries.len());
+            for b in &report.binaries {
+                println!("  {b}");
+            }
+
+            if !report.uncovered_nvidia_libs.is_empty() {
+                println!(
+                    "uncovered NVIDIA-looking libs ({}, not yet in LIB_PATTERNS):",
+                    report.uncovered_nvidia_libs.len()
+                );
+                for l in &report.uncovered_nvidia_libs {
+                    println!("  ? {l}");
+                }
+            }
+
+            if !report.is_clean() {
+                eprintln!();
+                if !report.missing_in_farm.is_empty() {
+                    eprintln!(
+                        "FAIL: {} library(ies) matched a pattern but didn't reach the farm \
+                         (likely an internal bug in `assemble_with`):",
+                        report.missing_in_farm.len()
+                    );
+                    for l in &report.missing_in_farm {
+                        eprintln!("  - {l}");
+                    }
+                }
+                if !report.uncovered_nvidia_libs.is_empty() {
+                    eprintln!(
+                        "FAIL: {} NVIDIA-looking library(ies) in source aren't covered by \
+                         LIB_PATTERNS (add them to `host_nvidia::LIB_PATTERNS`):",
+                        report.uncovered_nvidia_libs.len()
+                    );
+                    for l in &report.uncovered_nvidia_libs {
+                        eprintln!("  ? {l}");
+                    }
+                }
+                std::process::exit(1);
+            }
+            println!();
+            println!("OK: farm covers every NVIDIA library in source");
+        }
     }
 
     Ok(())
