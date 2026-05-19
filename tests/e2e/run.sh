@@ -28,7 +28,10 @@ REPO_ROOT=$(git rev-parse --show-toplevel)
 cd "$REPO_ROOT"
 
 MESA_DISTROS=(ubuntu-24.04 arch fedora)
-APIS=(vulkan egl opengl opencl)
+# Probes split into:
+#   enumeration probes (loader+ICD chain only): vulkan / egl / opengl / opencl
+#   workload probes (actual GPU op + verified output): opengl-triangle
+APIS=(vulkan egl opengl opencl opengl-triangle)
 
 NVIDIA_DISTROS=(ubuntu-nvidia arch-nvidia fedora-nvidia)
 # Three driver branches spanning ~2024-2025, all T4-supported,

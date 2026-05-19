@@ -350,6 +350,7 @@ dependencies = [
  "clap",
  "gl",
  "khronos-egl",
+ "libc",
  "libloading",
  "opencl3",
  "serde",

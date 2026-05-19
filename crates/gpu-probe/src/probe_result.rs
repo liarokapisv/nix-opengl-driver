@@ -16,12 +16,28 @@ pub struct DeviceInfo {
     pub driver: Option<String>,
 }
 
+/// Optional summary of a workload (render / compute kernel) that the
+/// probe ran after enumeration succeeded. `None` for pure-enumeration
+/// probes (`vulkan`, `egl`, `opengl`, `opencl`); `Some` for workload
+/// variants (`opengl-triangle`, `vulkan-compute`, `opencl-vadd`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkloadOutcome {
+    /// Short name of the workload, e.g. "triangle", "compute", "vadd".
+    pub name: String,
+    /// One-line summary of what was checked, e.g.
+    /// "center pixel = (255, 0, 0, 255)" or
+    /// "buffer[i] == 2*i for i in [0, 1024)".
+    pub check: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProbeResult {
     pub api: String,
     pub status: ProbeStatus,
     pub devices: Vec<DeviceInfo>,
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub workload: Option<WorkloadOutcome>,
 }
 
 impl ProbeResult {
@@ -31,6 +47,17 @@ impl ProbeResult {
             status: ProbeStatus::Ok,
             devices,
             error: None,
+            workload: None,
+        }
+    }
+
+    pub fn ok_with_workload(api: &str, devices: Vec<DeviceInfo>, workload: WorkloadOutcome) -> Self {
+        Self {
+            api: api.to_string(),
+            status: ProbeStatus::Ok,
+            devices,
+            error: None,
+            workload: Some(workload),
         }
     }
 
@@ -40,6 +67,7 @@ impl ProbeResult {
             status: ProbeStatus::Failed,
             devices: vec![],
             error: Some(error.into()),
+            workload: None,
         }
     }
 }

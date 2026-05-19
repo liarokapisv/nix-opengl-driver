@@ -43,10 +43,10 @@ jobs:
           docker build -q \
             -f tests/e2e/containers/${{ matrix.distro }}/Dockerfile \
             -t gpu-probe-${{ matrix.distro }} .
-      - name: Run all 4 probes
+      - name: Run all probes (enumeration + workload)
         run: |
           fail=0
-          for api in vulkan egl opengl opencl; do
+          for api in vulkan egl opengl opencl opengl-triangle; do
             echo "==== ${{ matrix.distro }} / $api ===="
             if ! docker run --rm gpu-probe-${{ matrix.distro }} "$api"; then
               fail=1
