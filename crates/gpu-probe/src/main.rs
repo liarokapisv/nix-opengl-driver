@@ -38,20 +38,25 @@ enum Api {
 fn main() {
     let cli = Cli::parse();
 
-    // Mesa 25.x's NIR/LIR shader dumps go to FD 1 (stdout) regardless
-    // of NIR_PRINT / MESA_DEBUG env vars in this build. They'd
-    // contaminate the JSON line consumers parse from our stdout.
+    // Mesa scatters chatty output across BOTH stdout (NIR/LIR shader
+    // dumps on 25.x) AND stderr (e.g. `amdgpu: os_same_file_description
+    // couldn't determine...` on hardware paths) regardless of
+    // NIR_PRINT / MESA_DEBUG env vars. The probe's caller (`run.sh`,
+    // CI) redirects with `> $out 2>&1`, conflating both streams; non-
+    // JSON noise on either stream would break `jq` parsing.
     //
-    // Strategy: save the real stdout to FD 100, replace FD 1 with
-    // /dev/null for the duration of the probe (Mesa's chatty writes
-    // get dropped), then restore the real stdout via FD 100 before
-    // we emit our JSON. Keeps stderr untouched so genuine error
-    // messages still surface for humans.
+    // Strategy: save fd 1 and fd 2 to high FDs, replace both with
+    // /dev/null for the probe's duration, restore from the saves
+    // before emitting JSON on stdout. Any error path we control writes
+    // to the `error` field of the ProbeResult JSON, not to stderr —
+    // so suppressing stderr during the probe loses no signal.
     let saved_stdout = unsafe { libc::dup(1) };
-    if saved_stdout >= 0 {
+    let saved_stderr = unsafe { libc::dup(2) };
+    if saved_stdout >= 0 && saved_stderr >= 0 {
         let devnull = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY) };
         if devnull >= 0 {
             unsafe { libc::dup2(devnull, 1) };
+            unsafe { libc::dup2(devnull, 2) };
             unsafe { libc::close(devnull) };
         }
     }
@@ -64,10 +69,14 @@ fn main() {
         Api::OpenglTriangle => opengl_triangle::probe(),
     };
 
-    // Restore real stdout.
+    // Restore both fds.
     if saved_stdout >= 0 {
         unsafe { libc::dup2(saved_stdout, 1) };
         unsafe { libc::close(saved_stdout) };
+    }
+    if saved_stderr >= 0 {
+        unsafe { libc::dup2(saved_stderr, 2) };
+        unsafe { libc::close(saved_stderr) };
     }
 
     let json = serde_json::to_string(&result)
