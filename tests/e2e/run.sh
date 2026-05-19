@@ -50,12 +50,21 @@ HW_AVAILABLE=false
 if [ -d /dev/dri ] && ls /dev/dri/renderD* >/dev/null 2>&1; then
   HW_AVAILABLE=true
 fi
-# Hardware tier omits:
-#   - opencl: our farm ships PoCL (CPU only), always software-fallback
-#   - egl: probe reports EGL vendor ("Mesa Project") not a renderer,
-#     so there's nothing hardware-specific to assert. The existing
-#     Tier 1 software egl cell already validates the EGL loader chain.
-HW_APIS=(vulkan opengl opengl-triangle)
+# Hardware tier omits egl: probe reports EGL vendor ("Mesa Project")
+# not a renderer, so there's nothing hardware-specific to assert. The
+# existing Tier 1 software egl cell already validates the EGL loader
+# chain.
+HW_APIS=(vulkan opengl opengl-triangle opencl)
+
+# RusticL (Mesa's hardware OpenCL ICD via gallium) ships in mesa.opencl
+# and is registered in the farm at /etc/OpenCL/vendors/rusticl.icd —
+# but Mesa upstream gates it behind a runtime opt-in env var because
+# the ICD is still flagged as beta. Setting RUSTICL_ENABLE to the
+# common hardware gallium drivers (radeonsi for AMD, iris for Intel)
+# activates it at runtime; llvmpipe is deliberately omitted from this
+# list because RusticL-on-llvmpipe is a software path that would
+# falsely satisfy the hardware-tier assertion.
+RUSTICL_ENABLE_HW=radeonsi,iris,nouveau
 
 # ----- Tier 1: Mesa probe matrix -----
 echo "==> Building Mesa images"
@@ -100,13 +109,21 @@ if [ "$HW_AVAILABLE" = "true" ]; then
     mkdir -p "$RESULTS_DIR/mesa-hw/$distro"
     for api in "${HW_APIS[@]}"; do
       out_file="$RESULTS_DIR/mesa-hw/$distro/$api.json"
-      if ! docker run --rm --device /dev/dri "gpu-probe-$distro" "$api" > "$out_file" 2>&1; then
+      # For opencl specifically, also pass RUSTICL_ENABLE to opt RusticL
+      # in; for the other APIs the env var is harmless (Mesa GL/Vulkan
+      # ignore it).
+      docker_env_args=(-e "RUSTICL_ENABLE=$RUSTICL_ENABLE_HW")
+      if ! docker run --rm --device /dev/dri "${docker_env_args[@]}" "gpu-probe-$distro" "$api" > "$out_file" 2>&1; then
         HW_STATUS["$distro/$api"]=fail
         continue
       fi
       # Probe exited 0; verify the loader-preferred device is hardware.
+      # Software-fallback indicators we reject:
+      #   - llvmpipe / lavapipe — Mesa CPU rasterizers for GL/Vulkan
+      #   - Portable Computing Language — PoCL CPU device prefix string
+      #   - ^cpu- — PoCL device-name convention for CPU devices
       if nix shell nixpkgs#jq -c jq -e \
-          '.devices[0].name | test("llvmpipe|lavapipe") | not' \
+          '.devices[0].name | test("llvmpipe|lavapipe|Portable Computing Language|^cpu-") | not' \
           "$out_file" >/dev/null 2>&1; then
         HW_STATUS["$distro/$api"]=ok
       else
