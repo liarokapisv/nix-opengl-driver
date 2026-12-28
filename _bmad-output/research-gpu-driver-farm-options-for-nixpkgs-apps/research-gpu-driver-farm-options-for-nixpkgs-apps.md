@@ -181,6 +181,17 @@ The only cell that separates A from B is maintenance. It rests on the evidence t
 6. Immutable distros, non-systemd hosts and musl hosts were not covered adequately. Answer: a Deepen run or hands-on tests.
 7. Current Wayland forwarding in dev-container tools.
 
+## Addendum: requirement added after the run (2026-12-28)
+
+The project owner added a hard gate after reading this report: **the tool must work for people who do not write Nix configuration per machine.** Home Manager's module serves Nix users who declare each machine's setup; it cannot be the delivery vehicle. This is a requirement from the owner, not a research finding.
+
+Effect on the selection:
+
+- **Home Manager as-is and option C fail the new gate.** C left hosts to Home Manager.
+- **A and B remain, and B is still the pick.** B is a standalone tool: "aligned with NixOS and Home Manager" means reusing the same nixpkgs packages for the directory, not depending on Home Manager.
+- **Detection moves from gap-filler to core.** One install artifact must produce the right directory on any machine with no input.
+- **Dropped from recommendation 1:** asking Home Manager's maintainers before building, and the hedge of emitting values for Home Manager's options. Both remain possible side contributions.
+
 ## Source appendix
 
 | # | Supports | Publisher | Pub date | Accessed | Confidence |

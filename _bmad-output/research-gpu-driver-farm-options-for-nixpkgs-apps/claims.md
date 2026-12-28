@@ -39,3 +39,4 @@ created: 2026-12-28T16:39
 - (event) claim status changes: see following claim lines
 - (claim) ref=[38] status=unverified class=version-compat pub=2026-01 — GBM backend split landed in Mesa 24.3.0 (snippet-level check only)
 - (event) Run complete 2026-12-28: report and HTML briefing written. doc_standards review pass (bmad-review structure, prose) not run.
+- (decision) Owner added hard gate 2026-12-28: tool must work for people who do not write per-machine Nix configuration; Home Manager cannot be the delivery vehicle. Option C and Home Manager as-is cut; B stays the pick as a standalone tool; detection is core. Recorded as an addendum in the report.
