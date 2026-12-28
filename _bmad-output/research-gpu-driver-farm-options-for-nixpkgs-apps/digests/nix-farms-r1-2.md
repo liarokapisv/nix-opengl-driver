@@ -1,0 +1,76 @@
+# Digest: system-level /run/opengl-driver farms and upstream work (nix-farms-r1-2)
+
+Accessed date for every source: 2026-12-28. Budget used: 11 sources fetched, 6 searches.
+Claims marked "search snippet only" come from search-result summaries of a page that was not fetched; treat them as leads.
+
+## (a) Findings
+
+### Q2. Home Manager `targets.genericLinux.gpu`
+
+| # | Claim | Source URL | Publisher | pub_date / last-updated | Confidence | Class |
+|---|---|---|---|---|---|---|
+| H1 | Home Manager ships a module `targets.genericLinux.gpu` that builds a directory of GPU libraries and expects it at `/run/opengl-driver`. It is enabled by default when `targets.genericLinux.enable` is set and `targets.genericLinux.nixGL.packages == null`. The manual calls this the recommended option over wrapping. | https://nix-community.github.io/home-manager/usage/gpu-non-nixos.html ; https://raw.githubusercontent.com/nix-community/home-manager/master/modules/targets/generic-linux/gpu/default.nix | nix-community (Home Manager manual + module source) | master, last commit to the module dir 2026-11-09 | high | landscape |
+| H2 | The module landed on 2025-11-09 (commit 193e44d "generic-linux-gpu: add module", author exzombie). 11 commits to the directory since, by at least 8 distinct authors; the latest is 2026-11-09. | https://github.com/nix-community/home-manager/commits/master/modules/targets/generic-linux/gpu | GitHub commit log, nix-community/home-manager | 2026-11-09 | high | ecosystem-health |
+| H3 | Root is required once per driver-set change. `home-manager switch` only runs a check (`home.activation.checkExistingGpuDrivers`) that compares the target of `/run/opengl-driver` with the built drivers and prints a warning telling the user to run `sudo /nix/store/HASH-non-nixos-gpu/bin/non-nixos-gpu-setup`. Home Manager itself never writes to `/run`. | same two URLs as H1 | nix-community | master | high | pattern |
+| H4 | Persistence mechanism: the setup script installs `/etc/tmpfiles.d/non-nixos-gpu.conf`, and systemd-tmpfiles re-creates the `/run/opengl-driver` symlink at boot. This replaced an earlier systemd unit on 2026-05-05 (commit 5be632d "gpu: use tmpfiles.d to set up the /run/opengl-driver symlink"). Uninstall is `rm /run/opengl-driver` and `rm /etc/tmpfiles.d/non-nixos-gpu.conf`. | manual URL in H1; commits URL in H2 | nix-community | 2026-05-05 | high | pattern |
+| H5 | NVIDIA is fully manual. The user sets `gpu.nvidia.enable`, `gpu.nvidia.version` (regex `[0-9]{3}\.[0-9]{2,3}(\.[0-9]{2,3})?`) and `gpu.nvidia.sha256` (found with `nix store prefetch-file` on the NVIDIA download URL). The manual warns the version must match the host and must be updated whenever the host driver is upgraded. There is no host detection. | manual and module source URLs in H1 | nix-community | master | high | version-compat |
+| H6 | The NVIDIA userspace is built from nixpkgs, not taken from the host: `cfg.packages.linuxPackages.nvidiaPackages.mkDriver { version; sha256_64bit; sha256_aarch64; useSettings = false; usePersistenced = false; }` overridden with `libsOnly = true`. A 2026-05-05 commit stopped passing `kernel`; a 2026-06-28 commit added "EGL support for Nvidia". | module source URL in H1; commits URL in H2 | nix-community | 2026-06-28 | high | pattern |
+| H7 | Other options: `gpu.packages` (the nixpkgs set drivers come from, default `pkgs`), `gpu.nixStateDirectory` (default `/nix/var/nix`), read-only `gpu.setupPackage`, internal `gpu.drivers`. Mixing `gpu` with `nixGL.packages` raises a warning that it is unsupported. | module source URL in H1 | nix-community | master | high | pattern |
+| H8 | The manual describes no non-systemd path and no container path. It documents only tmpfiles.d. | manual URL in H1 | nix-community | master | medium (absence in one page) | landscape |
+| H9 | The manual's stated cost of the wrapper alternative (nixGL): injected libraries leak into host programs launched from wrapped ones (example error `GLIBCXX_3.4.31' not found`), Vulkan is hit harder than OpenGL, and NVIDIA wrappers with flakes need `--impure`. | manual URL in H1 | nix-community | master | high | failure-report |
+| H10 | One user report (2026-04-07) of an evaluation failure on aarch64 because `intel-media-driver` reached the driver env; the reporter closed it as a stale flake input "where there was a legitimate bug". No issue or PR was linked, so whether the bug is fixed is unverified. | https://discourse.nixos.org/t/confusing-home-manager-behavior-around-targets-genericlinux-gpu-enable/76883 | NixOS Discourse, user krad246 | 2026-04-07 | low | failure-report |
+| H11 | Not verified this run: contents of `gpu-libs-env.nix` (exact package list, any 32-bit farm) and of the `setup` script. The fetched `default.nix` shows no 32-bit option. | module source URL in H1 | nix-community | master | low | landscape |
+
+### Q1. nix-system-graphics and system-manager
+
+| # | Claim | Source URL | Publisher | pub_date / last-updated | Confidence | Class |
+|---|---|---|---|---|---|---|
+| S1 | nix-system-graphics is a system-manager module (`nix-system-graphics.systemModules.default`, `system-graphics.enable = true`) that populates `/run/opengl-driver` as NixOS does, so no wrapping is needed. Options mirror NixOS: `package`, `package32`, `enable32Bit`, `extraPackages`, `extraPackages32`. | https://github.com/soupglasses/nix-system-graphics | soupglasses (repo README) | last commit 2025-11-16 | high | landscape |
+| S2 | Its NVIDIA support is manual and marked "under testing": the user sets `system-graphics.package` to `nvidia_x11` overridden with `libsOnly = true; kernel = null;`, reads the host version from `/proc/driver/nvidia/version`, and pins version and hashes by hand. The README footnote says it "requires manual effort to be kept in sync with the exact version of the host" and points to nix-gl-host for set-and-forget. `extraPackages` is also marked "under testing". | same | soupglasses | 2025-11-16 | high | version-compat |
+| S3 | The project is close to dormant. 48 commits in total. The last code change was 2024-10-06 ("add assertion to not apply on nixos"); everything since is documentation: two commits on 2025-01-21 and two README fixes on 2025-11-14 and 2025-11-16 from outside contributors. No commits in 2026. 193 stars, 7 on the Issues tab, no releases, no archival or deprecation notice, no pointer to Home Manager. | https://github.com/soupglasses/nix-system-graphics/commits/main ; repo page | GitHub | 2025-11-16 | high | ecosystem-health |
+| S4 | system-manager (numtide) is active: 1,095 commits, 1.9k stars, 44 issues and 28 PRs on the tabs, branches `main`, `release-26.11`, `release-26.05` aligned with nixpkgs releases. Officially supported: NixOS, Ubuntu, Debian. Other distros need `system-manager.allowAnyDistro = true`, labelled "unsupported and untested. Use at your own risk." Tested against Nix 2.32 and above. Its README says nothing about graphics, OpenGL or NVIDIA. | https://github.com/numtide/system-manager | numtide (repo README) | undated page; references release-26.11 | high (facts on page); medium (activity, no commit date seen) | ecosystem-health |
+| S5 | system-manager needs systemd on the host and fails in plain containers. A user running nix-system-graphics in `debian:bullseye-slim` and `debian:trixie` containers got `Error forking process: Os { code: 2, kind: NotFound }` at tmpfiles activation; a responder attributed it to system-manager needing systemd. On an Ubuntu 24.04 VM it failed with "Permission denied (os error 13)" until `--sudo` was passed, after which `glxgears` from nixpkgs worked. | https://discourse.nixos.org/t/equivalent-to-hardware-graphics-enable-true-through-nix-package-manager/81570 | NixOS Discourse, users michimussato and bitbloxhub | 2026-12-01 to 2026-12-02 | medium (single user report, cause stated by a community member, not a maintainer) | failure-report |
+| S6 | Community advice for containers in that thread: bind-mount the host's `/run/opengl-driver` into the container if it exists, or reproduce the `buildEnv` and symlink at image build time so the farm is baked into the image layers. No tool was named that does this. | same | NixOS Discourse, user bitbloxhub | 2026-12-02 | medium | pattern |
+
+### Q3. Upstream nixpkgs / NixOS
+
+| # | Claim | Source URL | Publisher | pub_date / last-updated | Confidence | Class |
+|---|---|---|---|---|---|---|
+| U1 | The NixOS `hardware.graphics` module on master has six options: `enable`, `enable32Bit`, `package` (mkDefault `pkgs.mesa`), `package32` (mkDefault `pkgs.pkgsi686Linux.mesa`), `extraPackages`, `extraPackages32`. `hardware.opengl.*` names are renamed to these; `hardware.opengl.driSupport` and `s3tcSupport` are removed. | https://raw.githubusercontent.com/NixOS/nixpkgs/master/nixos/modules/hardware/graphics.nix | NixOS/nixpkgs master | fetched 2026-12-28 | high | landscape |
+| U2 | NixOS creates the farm with systemd-tmpfiles: `systemd.tmpfiles.settings.graphics-driver` sets `/run/opengl-driver` to `"L+"` pointing at a `buildEnv` of `package` + `extraPackages`. `/run/opengl-driver-32` is `"L+"` to the 32-bit buildEnv when `enable32Bit` is set, a link to `opengl-driver` on i686, and otherwise removed (`"r"`). `enable32Bit` asserts an x86_64 host and a kernel with ia32 emulation. | same | NixOS/nixpkgs master | fetched 2026-12-28 | high | pattern |
+| U3 | Home Manager (since 2026-05-05) and nix-system-graphics both copy this exact mechanism: a buildEnv plus a tmpfiles `L+` rule. All three therefore depend on systemd-tmpfiles. | H4, S1, U2 sources | synthesis of retrieved sources | 2026 | medium (synthesis) | pattern |
+| U4 | No upstream change to the mechanism was found. The NixOS wiki page on the topic (last edited 2026-06-03) lists only nixGL, nix-gl-host and nix-system-graphics, says nixpkgs apps need a wrapper outside NixOS, and mentions no upstream plan and no containers. It does not yet list the Home Manager module. | https://wiki.nixos.org/wiki/Nixpkgs_with_OpenGL_on_non-NixOS | NixOS community wiki | 2026-06-03 | medium | landscape |
+| U5 | A 2024-09-23 Discourse thread proposing that GL/Vulkan be treated as interfaces drew no maintainer support and ended with the author finding the cause was a Zig linker choice. The one concrete upstream item linked was Mesa MR 31074 (libgbm version coupling between app and driver), described as merged and heading to nixpkgs. | https://discourse.nixos.org/t/opengl-and-vulkan-should-not-be-treated-the-same-way-as-other-libraries/52566 | NixOS Discourse | 2024-09-23 | medium | landscape |
+| U6 | Search snippet only: nixpkgs issue #62169 "Support libGL in non-NixOS Nixpkgs" (2019) proposed a libglvnd fallback to the Mesa vendor and is not shown as resolved; PR #60985 is the origin of the `/run/opengl-driver` RUNPATH in libglvnd, ocl-icd and vulkan-loader. Status on master not verified. | https://github.com/NixOS/nixpkgs/issues/62169 ; https://github.com/NixOS/nixpkgs/pull/60985 | NixOS/nixpkgs | 2019 | low | landscape |
+
+### Q4. Other projects and host-NVIDIA detection
+
+| # | Claim | Source URL | Publisher | pub_date / last-updated | Confidence | Class |
+|---|---|---|---|---|---|---|
+| O1 | No project was found that both builds a `/run/opengl-driver` farm and detects the host NVIDIA version to build the matching nixpkgs driver. Both farm builders found (Home Manager, nix-system-graphics) require a hand-pinned version and hash. | H5, S2 sources; two searches returned no such project | synthesis | 2026-12 | medium (negative result from limited search) | landscape |
+| O2 | Search snippet only: nixGL's `auto.nixGLNvidia` detects the host NVIDIA version (reads `/proc/driver/nvidia/version`, needs `--impure`) but is a wrapper, not a farm. nix-gl-host (numtide, self-described "alpha") reuses host NVIDIA libraries by scanning the host library path, also as a wrapper. | https://github.com/nix-community/nixGL ; https://github.com/numtide/nix-gl-host | nix-community ; numtide | not fetched | low | landscape |
+| O3 | In a December 2026 help thread, community answers to "equivalent of hardware.graphics.enable on non-NixOS" were nixGL ("50/50 if it works"), nix-system-graphics, and the Home Manager module. No newer tool was named. | https://discourse.nixos.org/t/equivalent-to-hardware-graphics-enable-true-through-nix-package-manager/81570 | NixOS Discourse | 2026-12-01 | high (that these were the answers) | landscape |
+| O4 | No evidence was found of a Determinate Systems product or a numtide product other than system-manager and nix-gl-host that addresses this. | searches only | n/a | 2026-12 | low (absence) | landscape |
+
+## (b) Leads worth chasing next
+
+1. Read `modules/targets/generic-linux/gpu/gpu-libs-env.nix` and `setup` in nix-community/home-manager: exact driver list, whether a `/run/opengl-driver-32` farm exists, what the script does on a host without systemd-tmpfiles, and what the 2026-11-09 "elevate if not root" change does.
+2. Home Manager PR #8239 "GPU freedom" (2025-11-30) and #8189: design discussion, and whether using the module without the rest of Home Manager (via `setupPackage` / `drivers`) is intended.
+3. Home Manager issue tracker: open issues on `generic-linux-gpu` (NVIDIA version drift, containers, non-systemd, Fedora Atomic / immutable `/etc`).
+4. nix-system-graphics open issues (7): what breaks, and whether the maintainer has commented on Home Manager's module superseding it.
+5. system-manager: confirm the systemd requirement from its own docs or source, and whether it has a container or non-systemd mode in release-26.11.
+6. nixpkgs issue #62169 and any 2025-2026 issues or PRs touching `addDriverRunpath`, libglvnd vendor search, or vulkan-loader ICD paths; current state on master was not checked.
+7. nix-gl-host current status and last commit; whether its host-library scanning has been adapted to fill a farm.
+8. Blog "Graphical Nix applications on non-NixOS systems" (svin24.github.io, 2025-12-21) and fzakaria.com "Nix is a lie, and that's ok" (2026-03-07) surfaced in search and were not read.
+9. The svin blog snippet mentions a "systemd service"; the manual now says tmpfiles.d. Guides written before 2026-05-05 describe the old mechanism.
+
+## (c) Looked for and not found
+
+- Any RFC, nixpkgs PR or maintainer statement from 2024-2026 proposing a per-user driver path, XDG-based lookup, loader config file, or other replacement for `/run/opengl-driver`. Searches returned only 2017-2019 items.
+- Any farm-building tool that auto-detects the host NVIDIA driver version.
+- Any documented container workflow (CDI, bind mount of the farm, image-baked farm) in Home Manager, nix-system-graphics, system-manager, or the NixOS wiki. Only an informal suggestion in a Discourse reply.
+- Any non-systemd (OpenRC, runit, s6) support statement for the Home Manager module or system-manager.
+- Changes to `hardware.graphics` since 24.11: the current module was read, but no changelog or release notes were, so no dated diff is established.
+- Release notes giving the Home Manager release (25.11 or 26.05) in which the GPU module first shipped; only the commit date 2025-11-09 is established.
+- Any Determinate Systems work on this problem.
+- A release date or version tag for system-manager, and its last commit date.
